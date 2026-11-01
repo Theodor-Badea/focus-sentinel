@@ -1,0 +1,25 @@
+# Python bytecode & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+*.env
+
+# Local database files
+data/*.db
+
+# Wall of shame captured images / runtime media
+data/shame_gallery/*
+!data/shame_gallery/.gitkeep
+
+# Downloaded AI model weights
+*.pt
+*.onnx
+
+# IDEs & Operating Systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
