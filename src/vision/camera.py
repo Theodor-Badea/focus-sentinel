@@ -1,5 +1,6 @@
 import cv2
 
+
 def capture_frame():
     # Open webcam (0 is the default one)
     cam = cv2.VideoCapture(0)
