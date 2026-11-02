@@ -4,7 +4,7 @@ def capture_frame():
     # Open webcam (0 is the default one)
     cam = cv2.VideoCapture(0)
     
-    if not cap.isOpened():
+    if not cam.isOpened():
         print("Error: Camera could not be opened.")
         return None
 
