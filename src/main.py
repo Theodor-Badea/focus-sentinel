@@ -8,6 +8,7 @@ from vision.detector import detect_phone
 # TODO - create testing directory if it does not exit
 # TODO - clear testing directory
 TEST_DIR_PATH = "../data/shame_gallery/test"
+WALL_OF_SHAME_PATH = "../data/shame_gallery"
 
 def main():
     img_count = 0
@@ -24,7 +25,9 @@ def main():
 
         if phone_used:
             print("SENDING FILE TO WALL OF SHAME")
-            # TODO send the file and stop promodoro
+            file_path = f"{WALL_OF_SHAME_PATH}/shame_on_you_{img_count}.png"
+            cv2.imwrite(file_path, current_frame)
+            # TODO  - stop the promodoro
         else:
             print("Image checked, phone was not used")
 
