@@ -3,6 +3,7 @@ import time
 import cv2
 import pyscreenshot
 
+from core.cleaner import clear_test_gallery
 from core.structure import SHAME_GALLERY_PATH, TEST_GALLERY_PATH, initialize_directories
 from vision.camera import capture_frame
 from vision.detector import detect_phone
@@ -11,6 +12,7 @@ from vision.detector import detect_phone
 
 def main():
     initialize_directories()
+    clear_test_gallery()
 
     img_count = 0
     shame_img_count = 0
