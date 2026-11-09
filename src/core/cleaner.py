@@ -1,5 +1,5 @@
-from pathlib import Path
 from core.structure import TEST_GALLERY_PATH
+
 
 def clear_test_gallery():
     if not TEST_GALLERY_PATH.exists():

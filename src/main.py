@@ -4,9 +4,15 @@ import cv2
 import pyscreenshot
 
 from core.cleaner import clear_test_gallery
-from core.structure import SHAME_GALLERY_PATH, TEST_GALLERY_PATH, initialize_directories, get_next_image_index
+from core.structure import (
+    SHAME_GALLERY_PATH,
+    TEST_GALLERY_PATH,
+    get_next_image_index,
+    initialize_directories,
+)
 from vision.camera import capture_frame
 from vision.detector import detect_phone
+
 
 def main():
     initialize_directories()

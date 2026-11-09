@@ -27,7 +27,6 @@ def get_next_image_index(directory, prefix):
         num_str = stem.replace(prefix, "")
         index = int(num_str)
 
-        if index > max_index:
-            max_index = index
+        max_index = max(max_index, index)
 
     return max_index + 1
