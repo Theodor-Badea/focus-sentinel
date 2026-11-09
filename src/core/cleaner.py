@@ -17,4 +17,5 @@ def clear_test_gallery():
     print(f"Cleaned {deleted_count} files from test directory")
 
 def delete_image():
+    return
     # TODO - delete an image (using it's path / number, first decide which is best)
