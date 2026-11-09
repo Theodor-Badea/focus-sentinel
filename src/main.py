@@ -1,6 +1,7 @@
 import time
 
 import cv2
+import pyscreenshot
 
 from vision.camera import capture_frame
 from vision.detector import detect_phone
@@ -12,6 +13,7 @@ WALL_OF_SHAME_PATH = "../data/shame_gallery"
 
 def main():
     img_count = 0
+    shame_img_count = 0
 
     # phone detection
     while True:
@@ -26,10 +28,18 @@ def main():
 
         if phone_used:
             print("SENDING FILE TO WALL OF SHAME")
-            # TODO - create a new counter for wall of shame
-            file_path = f"{WALL_OF_SHAME_PATH}/shame_on_you_{img_count}.png"
-            cv2.imwrite(file_path, current_frame)
+
+            # save the photo
+            wall_path = f"{WALL_OF_SHAME_PATH}/shame_on_you_{shame_img_count}.png"
+            cv2.imwrite(wall_path, current_frame)
+
+            # take a screenshot and save it
+            screenshot = pyscreenshot.grab()
+            screen_path = f"{WALL_OF_SHAME_PATH}/desktop_shot_{shame_img_count}.png"
+            screenshot.save(screen_path)
+
             # TODO  - stop the promodoro
+            shame_img_count += 1
         else:
             print("Image checked, phone was not used")
 
