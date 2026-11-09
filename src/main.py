@@ -13,6 +13,7 @@ WALL_OF_SHAME_PATH = "../data/shame_gallery"
 def main():
     img_count = 0
 
+    # phone detection
     while True:
         current_frame = capture_frame()
 
@@ -25,6 +26,7 @@ def main():
 
         if phone_used:
             print("SENDING FILE TO WALL OF SHAME")
+            # TODO - create a new counter for wall of shame
             file_path = f"{WALL_OF_SHAME_PATH}/shame_on_you_{img_count}.png"
             cv2.imwrite(file_path, current_frame)
             # TODO  - stop the promodoro
@@ -33,5 +35,6 @@ def main():
 
         img_count = img_count + 1
         time.sleep(5)
+        # TODO - find best sleep settings
 
 main()

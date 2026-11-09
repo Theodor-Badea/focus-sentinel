@@ -15,5 +15,6 @@ def detect_phone(frame):
             if box.cls == 67 and box.conf >= 0.5:
                 print("!!!!! Phone has been detected !!!!!")
                 return True
+                # TODO - print box.conf for debugging
 
     return False
