@@ -4,18 +4,17 @@ import cv2
 import pyscreenshot
 
 from core.cleaner import clear_test_gallery
-from core.structure import SHAME_GALLERY_PATH, TEST_GALLERY_PATH, initialize_directories
+from core.structure import SHAME_GALLERY_PATH, TEST_GALLERY_PATH, initialize_directories, get_next_image_index
 from vision.camera import capture_frame
 from vision.detector import detect_phone
-
-# TODO - clear testing directory
 
 def main():
     initialize_directories()
     clear_test_gallery()
 
     img_count = 0
-    shame_img_count = 0
+    shame_img_count = get_next_image_index(SHAME_GALLERY_PATH, "shame_on_you_")
+    print(f"Next image on the wall is: {shame_img_count}")
 
     # phone detection
     while True:

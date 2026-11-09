@@ -15,3 +15,19 @@ def initialize_directories():
     TEST_GALLERY_PATH.mkdir(parents=True, exist_ok=True)
 
     print("Project directories verified and ready.")
+
+def get_next_image_index(directory, prefix):
+    if not directory.exists():
+        return 0
+
+    max_index = -1
+
+    for file_path in directory.glob(f"{prefix}*.png"):
+        stem = file_path.stem # remove extension
+        num_str = stem.replace(prefix, "")
+        index = int(num_str)
+
+        if index > max_index:
+            max_index = index
+
+    return max_index + 1
