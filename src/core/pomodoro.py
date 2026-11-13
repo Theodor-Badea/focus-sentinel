@@ -43,7 +43,7 @@ class PomodoroTimer:
         elif self.state == "PAUSED":
             self.total_wasted_seconds = self.total_wasted_seconds + elapsed_seconds
 
-    def pause_for_distraction(self, wall_path, screen_path):
+    def pause_for_distraction(self, wall_path=None, screen_path=None):
         self.update_time()
 
         distraction_info = {
