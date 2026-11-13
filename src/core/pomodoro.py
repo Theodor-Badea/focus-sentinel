@@ -1,5 +1,6 @@
 import time
 
+
 class PomodoroTimer:
     def __init__(self, focus_minutes = 25, penalty_seconds = 30):
         self.focus_duration = focus_minutes * 60
@@ -58,8 +59,7 @@ class PomodoroTimer:
             self.state = "PAUSED"
             self.remaining_seconds = self.remaining_seconds + self.penalty_seconds
 
-            if self.remaining_seconds > self.focus_duration:
-                self.remaining_seconds = self.focus_duration
+            self.remaining_seconds = min(self.remaining_seconds, self.focus_duration)
             
             print(f"Pomodoro: PAUSE! You have been given +{self.penalty_seconds}s penalization.")
 

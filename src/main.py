@@ -4,6 +4,7 @@ import cv2
 import pyscreenshot
 
 from core.cleaner import clear_test_gallery
+from core.pomodoro import PomodoroTimer
 from core.structure import (
     SHAME_GALLERY_PATH,
     TEST_GALLERY_PATH,
@@ -13,7 +14,6 @@ from core.structure import (
 from vision.camera import capture_frame
 from vision.detector import detect_phone
 
-from core.pomodoro import PomodoroTimer
 
 def main():
     initialize_directories()
