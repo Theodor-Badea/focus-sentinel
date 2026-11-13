@@ -54,6 +54,8 @@ async def main():
             else:
                 penalty_secs = int(user_penalty)
 
+            # TODO - add a break duration so we can loop the focus sessions
+
             action_payload = {
                 "action": "CREATE_ROOM",
                 "nickname": nickname,
@@ -76,7 +78,9 @@ async def main():
     client.timer.start()
 
     try:
+        # TODO - loop the focus sessions (focus + break + focus + break...)
         while client.timer.state != "COMPLETED":
+            # TODO - add a session counter
             client.timer.update_time()
 
             current_frame = capture_frame()
