@@ -1,3 +1,4 @@
+<!--TODO update readme after the implementation-->
 # FocusSentinel: Remote Study Rooms
 
 Turn anti-distraction monitoring into a high-stakes, multiplayer accountability game. **Remote Study Rooms** allow you and your friends to join a shared room, synchronize study timers, track focus stats, and instantly expose anyone who breaks focus.
