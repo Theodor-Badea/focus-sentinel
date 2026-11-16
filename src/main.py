@@ -33,14 +33,18 @@ async def main():
     client = StudyRoomClient(nickname)
 
     while True:
-        choice = input("Do you want to (c)reate a room or (j)oin an existing room? [c/j]: ").strip().lower()
+        choice = (
+            input("Do you want to (c)reate a room or (j)oin an existing room? [c/j]: ")
+            .strip()
+            .lower()
+        )
 
         if choice == "j":
             room_code = input("Enter 4-character room code: ").strip().upper()
             action_payload = {
                 "action": "JOIN_ROOM",
                 "nickname": nickname,
-                "room_code": room_code
+                "room_code": room_code,
             }
             break
         elif choice == "c":
@@ -65,7 +69,7 @@ async def main():
                 "action": "CREATE_ROOM",
                 "nickname": nickname,
                 "focus_minutes": focus_mins,
-                "penalty_seconds": penalty_secs
+                "penalty_seconds": penalty_secs,
             }
             break
         else:
@@ -73,13 +77,13 @@ async def main():
 
     # Connect to server
     uri = "ws://localhost:8765"
-    
+
     await client.connect(uri, action_payload)
 
-    # Wait for the settings to sync 
+    # Wait for the settings to sync
     await asyncio.sleep(0.5)
 
-    # Start the local timer 
+    # Start the local timer
     client.timer.start()
 
     try:
@@ -97,7 +101,7 @@ async def main():
 
             file_path = f"{TEST_GALLERY_PATH}/test_image_{img_count:06}.png"
             print(f"Writing to {file_path}")
-            cv2.imwrite(file_path, current_frame)         
+            cv2.imwrite(file_path, current_frame)
 
             phone_used = detect_phone(current_frame)
 
@@ -105,12 +109,16 @@ async def main():
                 print("SENDING FILE TO WALL OF SHAME")
 
                 # Save the photo
-                wall_path = f"{SHAME_GALLERY_PATH}/shame_on_you_{shame_img_count:06}.png"
+                wall_path = (
+                    f"{SHAME_GALLERY_PATH}/shame_on_you_{shame_img_count:06}.png"
+                )
                 cv2.imwrite(wall_path, current_frame)
 
                 # Take a screenshot and save it
                 screenshot = pyscreenshot.grab()
-                screen_path = f"{SHAME_GALLERY_PATH}/desktop_shot_{shame_img_count:06}.png"
+                screen_path = (
+                    f"{SHAME_GALLERY_PATH}/desktop_shot_{shame_img_count:06}.png"
+                )
                 screenshot.save(screen_path)
 
                 if current_session_id is not None:
@@ -123,7 +131,7 @@ async def main():
                     shame_payload = {
                         "action": "SHAME_DETECTED",
                         "room_code": client.room_code,
-                        "nickname": client.nickname
+                        "nickname": client.nickname,
                     }
                     await client.websocket.send(json.dumps(shame_payload))
 
@@ -131,14 +139,21 @@ async def main():
             else:
                 client.timer.resume()
                 remaining_time = client.timer.get_time_string()
-                print(f"Image checked, phone was not used. Remaining time: {remaining_time}")
+                print(
+                    f"Image checked, phone was not used. Remaining time: {remaining_time}"
+                )
 
             img_count = img_count + 1
-            await asyncio.sleep(5) 
+            await asyncio.sleep(5)
+
+            if current_session_id is not None:
+                db.complete_session(current_session_id)
+                print("Session marked as COMPLETED in the database!")
 
     finally:
         if client.websocket:
             await client.websocket.close()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

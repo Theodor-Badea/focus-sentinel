@@ -80,3 +80,21 @@ class DatabaseManager:
 
         conn.commit()
         conn.close()
+
+    def complete_session(self, session_id):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        # Update the session status to COMPLETED
+
+        cursor.execute(
+            """
+            UPDATE sessions
+            SET status = ?
+            WHERE id = ?
+        """,
+            ("COMPLETED", session_id),
+        )
+
+        conn.commit()
+        conn.close()
