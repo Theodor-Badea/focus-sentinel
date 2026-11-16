@@ -1,12 +1,11 @@
 import asyncio
 import json
-import time
 
 import cv2
 import pyscreenshot
-import websockets
 
 from core.cleaner import clear_test_gallery
+from core.database import DatabaseManager
 from core.structure import (
     SHAME_GALLERY_PATH,
     TEST_GALLERY_PATH,
@@ -21,6 +20,9 @@ from vision.detector import detect_phone
 async def main():
     initialize_directories()
     clear_test_gallery()
+
+    db = DatabaseManager()
+    current_session_id = None
 
     img_count = 0
     shame_img_count = get_next_image_index(SHAME_GALLERY_PATH, "shame_on_you_")
@@ -53,6 +55,9 @@ async def main():
                 penalty_secs = 30
             else:
                 penalty_secs = int(user_penalty)
+
+            # Save session in database
+            current_session_id = db.save_new_session(nickname, focus_mins)
 
             # TODO - add a break duration so we can loop the focus sessions
 
@@ -108,6 +113,8 @@ async def main():
                 screen_path = f"{SHAME_GALLERY_PATH}/desktop_shot_{shame_img_count:06}.png"
                 screenshot.save(screen_path)
 
+                if current_session_id is not None:
+                    db.save_distraction(current_session_id, wall_path, screen_path)
                 # Update local timer and apply penalty
                 client.timer.pause_for_distraction(wall_path, screen_path)
 
