@@ -1,0 +1,100 @@
+import os
+import sqlite3
+
+
+# Manages the SQLite database for storing focus sessions and distractions
+class DatabaseManager:
+    def __init__(self, db_name="focus_sentinel.db"):
+        self.folder_name = "data"
+        self.db_path = f"{self.folder_name}/{db_name}"
+
+        # Create the data folder if it doesn't exist yet
+        if not os.path.exists(self.folder_name):
+            os.makedirs(self.folder_name)
+
+        self.create_tables()
+
+    def get_connection(self):
+        return sqlite3.connect(self.db_path)
+
+    def create_tables(self):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        # Table for tracking user focus sessions
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nickname TEXT,
+                planned_minutes INTEGER,
+                status TEXT
+            )
+        """)
+
+        # Table for the Wall of Shame, linked to the active session
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS distractions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER,
+                camera_image_path TEXT,
+                desktop_screenshot_path TEXT
+            )
+        """)
+
+        conn.commit()
+        conn.close()
+
+    def save_new_session(self, nickname, planned_minutes):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        # Insert the new session and set its status to IN_PROGRESS
+        cursor.execute(
+            """
+            INSERT INTO sessions (nickname, planned_minutes, status)
+            VALUES (?, ?, ?)
+        """,
+            (nickname, planned_minutes, "IN_PROGRESS"),
+        )
+
+        # Retrieve the ID
+        new_session_id = cursor.lastrowid
+
+        conn.commit()
+        conn.close()
+
+        return new_session_id
+
+    def save_distraction(self, session_id, camera_image_path, desktop_screenshot_path):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        # Save the image paths and link them to the specific session ID
+        cursor.execute(
+            """
+            INSERT INTO distractions (session_id, camera_image_path, desktop_screenshot_path)
+            VALUES (?, ?, ?)
+        """,
+            (session_id, camera_image_path, desktop_screenshot_path),
+        )
+
+        conn.commit()
+        conn.close()
+
+    def complete_session(self, session_id):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        # Update the session status to COMPLETED
+
+        cursor.execute(
+            """
+            UPDATE sessions
+            SET status = ?
+            WHERE id = ?
+        """,
+            ("COMPLETED", session_id),
+        )
+
+        conn.commit()
+        conn.close()
