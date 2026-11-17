@@ -1,8 +1,11 @@
 import asyncio
 import json
+import re
 import secrets
 
 import websockets
+
+PORT = 8765
 
 # In-memory database of active rooms
 ROOMS = {}
@@ -123,9 +126,33 @@ async def handle_client(websocket):
                 del ROOMS[current_room]
                 print(f"Room {current_room} closed (empty).")
 
+async def start_cloudflare_tunnel(port: int):
+    """Creates the cloudflare tunnel and extracts the URL"""
+    try:
+        process = await asyncio.create_subprocess_exec("cloudflared", "tunnel", "--url", f"http://localhost:{port}", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+        async for line in process.stderr:
+            line_str = line.decode().strip()
+
+            # Extract the URL
+            match = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare.com", line_str)
+            if match:
+                https_url = match.group(0)
+                wss_url = https_url.replace("https://", "wss://")
+
+                print(f"Public URL is: {wss_url}")
+                break
+    except FileNotFoundError:
+        print("cloudflared not found")
+    except Exception as e: # noqa: BLE001
+        print(f"Got exception {e} from the tunnel")
+
 async def main():
-    server = await websockets.serve(handle_client, "localhost", 8765) # noqa: F841
-    print("Relay server active on ws://localhost:8765")
+    server = await websockets.serve(handle_client, "localhost", PORT) # noqa: F841
+    print(f"Relay server active on ws://localhost:{PORT}")
+
+    asyncio.create_task(start_cloudflare_tunnel(PORT))
+
     await asyncio.Future()
 
 if __name__ == "__main__":

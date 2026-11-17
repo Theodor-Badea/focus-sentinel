@@ -1,3 +1,4 @@
+<!--TODO update readme after the implementation-->
 # FocusSentinel: Remote Study Rooms
 
 Turn anti-distraction monitoring into a high-stakes, multiplayer accountability game. **Remote Study Rooms** allow you and your friends to join a shared room, synchronize study timers, track focus stats, and instantly expose anyone who breaks focus.
@@ -63,7 +64,7 @@ The remote feature operates using a **Client-Relay Server model**:
 ### Client ➔ Server: Infraction Detected
 ```json
 {
-  "action": "INFRACTION_DETECTED",
+  "action": "SHAME_DETECTED",
   "room_code": "X9F2",
   "nickname": "Theo",
   "timestamp": "2026-11-10T00:00:00Z"
@@ -88,3 +89,11 @@ The remote feature operates using a **Client-Relay Server model**:
 - [ ] **Phase 2:** Integrate client event triggering with local YOLO phone detection engine (`vision/detector.py`).
 - [ ] **Phase 3:** Synchronize Pomodoro timer state across all connected room clients.
 - [ ] **Phase 4:** Connect TUI interface for live room rendering, peer lists, and scoreboards.
+
+<!-- the final version works like this, actually used -->
+# ACTUAL FACTS:
+## What needs to be installed
+```bash
+sudo wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared
+sudo chmod +x /usr/local/bin/cloudflared
+```

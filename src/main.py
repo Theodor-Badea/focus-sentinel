@@ -76,7 +76,15 @@ async def main():
             print("Not an option. Choose 'c' or 'j'.")
 
     # Connect to server
-    uri = "ws://localhost:8765"
+    default_uri = "ws://localhost:8765"
+    uri = (
+        input("Enter URI: ")
+        .strip()
+        .lower()
+    )
+
+    if uri == "":
+        uri = default_uri
 
     await client.connect(uri, action_payload)
 
