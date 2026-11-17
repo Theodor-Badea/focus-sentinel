@@ -2,7 +2,6 @@ import asyncio
 import json
 import re
 import secrets
-from sys import stderr
 
 import websockets
 
@@ -145,7 +144,7 @@ async def start_cloudflare_tunnel(port: int):
                 break
     except FileNotFoundError:
         print("cloudflared not found")
-    except Exception as e:
+    except Exception as e: # noqa: BLE001
         print(f"Got exception {e} from the tunnel")
 
 async def main():

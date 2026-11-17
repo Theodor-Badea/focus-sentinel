@@ -78,7 +78,7 @@ async def main():
     # Connect to server
     default_uri = "ws://localhost:8765"
     uri = (
-        input(f"Enter URI: ")
+        input("Enter URI: ")
         .strip()
         .lower()
     )
