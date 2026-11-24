@@ -1,11 +1,13 @@
 import os
 import sqlite3
 
+from core.structure import DATA_DIR
+
 
 # Manages the SQLite database for storing focus sessions and distractions
 class DatabaseManager:
     def __init__(self, db_name="focus_sentinel.db"):
-        self.folder_name = "data"
+        self.folder_name = str(DATA_DIR)
         self.db_path = f"{self.folder_name}/{db_name}"
 
         # Create the data folder if it doesn't exist yet
@@ -20,6 +22,18 @@ class DatabaseManager:
     def create_tables(self):
         conn = self.get_connection()
         cursor = conn.cursor()
+
+        # Table for storing user study tasks
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            status TEXT DEFAULT 'PENDING',
+            estimated_pomodoros INTEGER DEFAULT 1,
+            creation_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
         # Table for tracking user focus sessions
         cursor.execute("""
