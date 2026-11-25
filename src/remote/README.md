@@ -1,99 +1,197 @@
-<!--TODO update readme after the implementation-->
-# FocusSentinel: Remote Study Rooms
 
-Turn anti-distraction monitoring into a high-stakes, multiplayer accountability game. **Remote Study Rooms** allow you and your friends to join a shared room, synchronize study timers, track focus stats, and instantly expose anyone who breaks focus.
+# Focus-Sentinel: Remote Study Rooms
+
+Turn anti-distraction monitoring into a multiplayer accountability session. **Remote Study Rooms** let you and your friends join a shared room over WebSockets, synchronize Pomodoro timer settings, and immediately alert everyone in the room if someone gets caught using their phone.
 
 ---
 
 ## Core Goals
 
-* **Peer Accountability:** Leverage real-time social pressure to eliminate phone checks during study sessions.
-* **Instant Exposing:** Broadcast live alerts (with optional audio cues and screen captures) to the room the instant someone is caught with their phone.
-* **Low Overhead & Cross-Platform:** Keep network communication light using asynchronous WebSockets (`asyncio`) carrying simple JSON payloads.
+* **Peer Accountability:** Use real-time social pressure to stay off your phone during focus blocks.
+* **Instant Shame Alerts:** Broadcast a live alert to everyone in the room the moment local phone detection triggers.
+* **Lightweight Networking:** Keep communication simple and low-overhead using asynchronous WebSockets (`websockets` + `asyncio`) carrying JSON messages.
 
 ---
 
 ## System Architecture
 
-The remote feature operates using a **Client-Relay Server model**:
+The remote study module uses a **Client-Relay Server** architecture:
 
 ```
  [ Client: User A ] ──┐
-                      ├── WebSocket ──> [ Central Relay Server ]
- [ Client: User B ] ──┘                      (Room Router)
+                      ├── WebSocket (JSON) ──> [ Relay Server (server.py) ]
+ [ Client: User B ] ──┘                             └── Cloudflare Tunnel (wss://)
 ```
 
-1. **Relay Server:** A lightweight server responsible for managing active rooms, routing room codes, and relaying events between connected peers.
-2. **Local Client (FocusSentinel):** Runs locally on each user's machine, handling YOLO phone detection, webcam/screen capture, and communicating state changes to the relay server.
+1. **Relay Server (`src/remote/server.py`):** Manages active rooms in memory (`ROOMS`), generates 4-character room codes, syncs timer settings, tracks connected members, and broadcasts distraction alerts. It also spawns `cloudflared` to expose a public `wss://` URL so clients on different networks can connect without manual port forwarding.
+2. **Study Room Client (`src/remote/client.py`):** Runs inside each user's local Focus-Sentinel app (`StudyRoomClient`), connecting to the relay server, sending room/shame events, and forwarding server messages to the TUI and `PomodoroTimer`.
 
 ---
 
 ## Features & Mechanics
 
 ### 1. Room Creation & Joining
-* **Host Room:** Creates a room and receives a unique 4-character code (e.g., `X9F2`) generated using Python's `secrets` module.
-* **Join Room:** Enter a room code along with a nickname to sync with your group.
+* **Create Room (`/create <mins> <sec>`):** Generates a unique 4-character hex room code (e.g., `X9F2`) via `secrets.token_hex(2).upper()` and stores the room's focus duration and penalty duration.
+* **Join Room (`/join <ROOM_CODE>`):** Connects a peer to an existing room, automatically syncs their local `PomodoroTimer` to the host's settings (`SYNC_POMODORO`), and updates the room member list (`ROOM_UPDATE`).
 
-### 2. Live "Shame Broadcast"
-* When `detect_phone()` triggers locally:
-  1. The client sends a `PHONE_CAUGHT` event to the relay server.
-  2. The server broadcasts the event to all room members.
-  3. Every room member's local app displays a warning banner and plays a sound effect (e.g., sad trombone, buzzer).
+### 2. Live Shame Broadcast
+* When `ShameMonitor` (`src/vision/monitor.py`) detects a phone during a session:
+  1. Evidence (webcam frame + desktop screenshot) is saved locally to `data/shame_gallery/` and logged in SQLite (`distractions` table).
+  2. The local timer pauses and applies `penalty_seconds`.
+  3. If connected to a room, the client sends a `SHAME_DETECTED` payload to the relay server.
+  4. The relay server broadcasts `SHAME_DETECTED` to the room, triggering an alert in every member's TUI activity feed and pausing their timer.
 
-### 3. Synchronized Pomodoro Timers
-* The room creator sets study/break intervals (e.g., 25 min study / 5 min break).
-* **Focus State Enforcement:** Phone detection triggers penalties *only* during active study blocks; break blocks safely ignore phone usage.
-
-### 4. "Pardon" Voting System (Phase 2)
-* When a user is caught, room members get a 10-second prompt to vote `Guilty` or `Pardon` (e.g., if the user was just changing a Spotify song).
-* If a majority votes `Pardon`, the infraction penalty is waived.
+### 3. Synchronized Pomodoro Settings
+* When a user joins a room, the server sends `SYNC_POMODORO` so all participants share the same focus duration and distraction penalty.
 
 ---
 
-## Communication Protocol (JSON Draft)
+## Communication Protocol (JSON)
 
-### Client ➔ Server: Join Room
+### Client ➔ Server
+
+**Connect**
+```json
+{
+  "action": "CONNECT",
+  "nickname": "Theo"
+}
+```
+
+**Create Room**
+```json
+{
+  "action": "CREATE_ROOM",
+  "nickname": "Theo",
+  "focus_minutes": 25,
+  "penalty_seconds": 30
+}
+```
+
+**Join Room**
 ```json
 {
   "action": "JOIN_ROOM",
+  "nickname": "Miruna",
+  "room_code": "X9F2"
+}
+```
+
+**Shame Detected**
+```json
+{
+  "action": "SHAME_DETECTED",
   "room_code": "X9F2",
   "nickname": "Theo"
 }
 ```
 
-### Client ➔ Server: Infraction Detected
+### Server ➔ Client
+
+**Room Created**
 ```json
 {
-  "action": "SHAME_DETECTED",
-  "room_code": "X9F2",
-  "nickname": "Theo",
-  "timestamp": "2026-11-10T00:00:00Z"
+  "code": "ROOM_CREATED",
+  "room_code": "X9F2"
 }
 ```
 
-### Server ➔ Client: Broadcast Infraction
+**Sync Pomodoro Settings**
 ```json
 {
-  "event": "SHAME_BROADCAST",
-  "nickname": "Theo",
-  "timestamp": "2026-11-10T00:00:00Z",
-  "infraction_count": 3
+  "code": "SYNC_POMODORO",
+  "focus_minutes": 25,
+  "penalty_seconds": 30
+}
+```
+
+**Room Member Update**
+```json
+{
+  "code": "ROOM_UPDATE",
+  "members": ["Theo", "Miruna"]
+}
+```
+
+**Shame Broadcast**
+```json
+{
+  "code": "SHAME_DETECTED",
+  "responsible": "Theo"
+}
+```
+
+**Member Left**
+```json
+{
+  "code": "SOMEONE_LEFT",
+  "nickname": "Miruna"
+}
+```
+
+**Room Not Found**
+```json
+{
+  "code": "ROOM_NOT_FOUND"
 }
 ```
 
 ---
 
-## Implementation Plan
+## TUI Commands for Remote Study
 
-- [ ] **Phase 1:** Build standalone `asyncio` WebSocket relay server (`server.py`) and basic client connection wrapper.
-- [ ] **Phase 2:** Integrate client event triggering with local YOLO phone detection engine (`vision/detector.py`).
-- [ ] **Phase 3:** Synchronize Pomodoro timer state across all connected room clients.
-- [ ] **Phase 4:** Connect TUI interface for live room rendering, peer lists, and scoreboards.
+Inside the Focus-Sentinel TUI (`src/ui/tui.py`):
 
-<!-- the final version works like this, actually used -->
-# ACTUAL FACTS:
-## What needs to be installed
+| Command | Description |
+| :--- | :--- |
+| `/name <nickname>` | Set your display nickname |
+| `/connect <uri>` | Connect to the relay server (e.g., `ws://localhost:8765` or `wss://<tunnel>.trycloudflare.com`) |
+| `/create <mins> <sec>` | Create a new study room with custom focus minutes and penalty seconds |
+| `/join <ROOM_CODE>` | Join an existing 4-character study room |
+
+---
+
+## Running & Deploying the Relay Server
+
+### Prerequisites (for running locally without Docker)
+If running `src/remote/server.py` directly on a Linux host, install `cloudflared` so the server can open a public tunnel:
+
 ```bash
 sudo wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared
 sudo chmod +x /usr/local/bin/cloudflared
 ```
+
+### Docker Deployment
+
+Build the lightweight server image (includes Python, `websockets`, and `cloudflared`):
+
+```bash
+docker build -t focus-sentinel-server .
+```
+
+Start the server container in the background on port `8765`:
+
+```bash
+docker run -d --name focus-relay -p 8765:8765 --restart unless-stopped focus-sentinel-server
+```
+
+View live server logs and grab the generated public `wss://...trycloudflare.com` URL:
+
+```bash
+docker logs -f focus-relay
+```
+
+Stop the running server container:
+
+```bash
+docker stop focus-relay
+```
+
+Remove the stopped container:
+
+```bash
+docker rm focus-relay
+```
+
+*(Or stop and remove it in a single command with `docker rm -f focus-relay`.)*
+
