@@ -1,18 +1,23 @@
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.append(str(Path(__file__).parent.parent))
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Header, Input, ListItem, ListView, RichLog, Static
+
 from core.database import DatabaseManager
+from core.task_manager import TaskManager
 from remote.client import StudyRoomClient
 from vision.monitor import ShameMonitor
 
+
 class TaskListItem(ListItem):
-    def __init__(self, text: str, done: bool = False):
+    def __init__(self, text: str, done: bool = False, task_id=None):
         super().__init__()
+        self.task_id = task_id
         self.task_text = text
         self.done = done
         self._label = Static(self._format_label())
@@ -29,10 +34,11 @@ class TaskListItem(ListItem):
         self.done = not self.done
         self._label.update(self._format_label())
 
+
 class FocusSentinelTUI(App):
     CSS_PATH = "tui.tcss"
 
-    BINDINGS = [
+    BINDINGS: ClassVar = [
         ("ctrl+c", "quit", "Quit"),
         ("q", "quit", "Quit"),
         ("s", "start_timer", "Start Focus Session"),
@@ -44,6 +50,7 @@ class FocusSentinelTUI(App):
         super().__init__()
         self.client = client
         self.db = db
+        self.task_manager = TaskManager(db)
         self.current_session_id = None
         self.client.log_callback = self.log_event
         self.client.timer.log_callback = self.log_event
@@ -68,7 +75,16 @@ class FocusSentinelTUI(App):
     def on_mount(self) -> None:
         # Set the live subtitle in the header bar
         self.sub_title = f"User: {self.client.nickname}"
-        
+
+        # Load saved tasks from the database
+        task_list = self.query_one("#task-list", ListView)
+        saved_tasks = self.task_manager.get_all_tasks()
+        for task in saved_tasks:
+            is_done = task["status"] == "COMPLETED"
+            task_list.append(
+                TaskListItem(task["title"], done=is_done, task_id=task["id"])
+            )
+
         self.log_event(f"[mauve]Welcome, {self.client.nickname}![/mauve]")
         self.log_event("Type [bold]/help[/bold] to see all available commands.")
         self.set_interval(1.0, self.update_timer_ui)
@@ -84,7 +100,9 @@ class FocusSentinelTUI(App):
         timer_box.update(f"{time_str} [{state}]")
 
         if self.client.room_code:
-            self.sub_title = f"User: {self.client.nickname} | Room: {self.client.room_code}"
+            self.sub_title = (
+                f"User: {self.client.nickname} | Room: {self.client.room_code}"
+            )
         else:
             self.sub_title = f"User: {self.client.nickname}"
 
@@ -118,14 +136,26 @@ class FocusSentinelTUI(App):
 
         if command == "/help":
             self.log_event("[bold cyan]--- Available Commands ---[/]")
-            self.log_event("  [green]/start[/]               - Start local focus session (saves to DB)")
+            self.log_event(
+                "  [green]/start[/]               - Start local focus session (saves to DB)"
+            )
             self.log_event("  [green]/task <desc>[/]         - Add a task to your list")
-            self.log_event("  [green]/done <num>[/]          - Toggle task #num as done/undone")
-            self.log_event("  [green]/clear[/]               - Remove all completed tasks")
+            self.log_event(
+                "  [green]/done <num>[/]          - Toggle task #num as done/undone"
+            )
+            self.log_event(
+                "  [green]/clear[/]               - Remove all completed tasks"
+            )
             self.log_event("  [green]/name <name>[/]         - Change your nickname")
-            self.log_event("  [green]/connect <uri>[/]       - Connect to relay server (ws:// or wss://)")
-            self.log_event("  [green]/create <mins> <sec>[/] - Create a multiplayer study room")
-            self.log_event("  [green]/join <code>[/]         - Join an existing 4-character room")
+            self.log_event(
+                "  [green]/connect <uri>[/]       - Connect to relay server (ws:// or wss://)"
+            )
+            self.log_event(
+                "  [green]/create <mins> <sec>[/] - Create a multiplayer study room"
+            )
+            self.log_event(
+                "  [green]/join <code>[/]         - Join an existing 4-character room"
+            )
             self.log_event("  [green]/help[/]                - Show this help menu")
             self.log_event("  [green]/quit[/]                - Exit application")
 
@@ -134,31 +164,44 @@ class FocusSentinelTUI(App):
 
         elif command == "/task":
             if args:
+                title = args.strip()
+                task_id = self.task_manager.add_task(title)
                 task_list = self.query_one("#task-list", ListView)
-                task_list.append(TaskListItem(args.strip()))
-                self.log_event(f"Added task: [bold]{args.strip()}[/bold]")
+                task_list.append(TaskListItem(title, done=False, task_id=task_id))
+                self.log_event(f"Added task: [bold]{title}[/bold]")
             else:
                 self.log_event("[red]Usage: /task <description>[/red]")
 
         elif command == "/done":
             task_list = self.query_one("#task-list", ListView)
-            items = [item for item in task_list.children if isinstance(item, TaskListItem)]
+            items = [
+                item for item in task_list.children if isinstance(item, TaskListItem)
+            ]
             try:
                 idx = int(args.strip())
                 if 1 <= idx <= len(items):
                     target = items[idx - 1]
                     target.toggle()
+
+                    if target.task_id is not None:
+                        self.task_manager.toggle_task_status(target.task_id)
+
                     status = "done" if target.done else "not done"
-                    self.log_event(f"[green]Marked task #{idx} as {status}:[/] {target.task_text}")
+                    self.log_event(
+                        f"[green]Marked task #{idx} as {status}:[/] {target.task_text}"
+                    )
                 else:
-                    self.log_event(f"[red]Task #{idx} out of range (1-{len(items)}).[/red]")
+                    self.log_event(
+                        f"[red]Task #{idx} out of range (1-{len(items)}).[/red]"
+                    )
             except ValueError:
                 self.log_event("[red]Usage: /done <task_number>[/red]")
 
         elif command == "/clear":
             task_list = self.query_one("#task-list", ListView)
             done_items = [
-                item for item in task_list.children
+                item
+                for item in task_list.children
                 if isinstance(item, TaskListItem) and item.done
             ]
             if not done_items:
@@ -166,7 +209,10 @@ class FocusSentinelTUI(App):
             else:
                 for item in done_items:
                     item.remove()
-                self.log_event(f"[green]Cleared {len(done_items)} completed task(s).[/green]")
+                self.task_manager.clear_completed_tasks()
+                self.log_event(
+                    f"[green]Cleared {len(done_items)} completed task(s).[/green]"
+                )
 
         elif command == "/name":
             if args:
@@ -182,8 +228,8 @@ class FocusSentinelTUI(App):
                 self.log_event(f"[cyan]Connecting to relay server at {args}...[/cyan]")
                 uri = args.strip()
                 action_payload = {
-                        "action": "CONNECT",
-                        "nickname": self.client.nickname,
+                    "action": "CONNECT",
+                    "nickname": self.client.nickname,
                 }
                 await self.client.connect(uri, action_payload)
             else:
@@ -193,7 +239,7 @@ class FocusSentinelTUI(App):
             durations = args.split()
             focus_m = int(durations[0]) if durations else 25
             penalty_s = int(durations[1]) if len(durations) > 1 else 30
-            
+
             await self.client.create_room(focus_m, penalty_s)
             # TODO - update timer
 
@@ -210,7 +256,9 @@ class FocusSentinelTUI(App):
             self.exit()
 
         else:
-            self.log_event(f"[red]Unknown command:[/red] {command}. Type [bold]/help[/bold] for options.")
+            self.log_event(
+                f"[red]Unknown command:[/red] {command}. Type [bold]/help[/bold] for options."
+            )
 
 
 if __name__ == "__main__":
