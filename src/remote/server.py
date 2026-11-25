@@ -34,11 +34,18 @@ async def handle_client(websocket):
             data = json.loads(raw_message)
             action = data.get("action")
 
+            # CONNECT to server
+            if action == "CONNECT":
+                uri = data.get("uri", "")
+                nickname = data.get("nickname", "Anonymous")
+                print(f"Client {nickname} connected")
+
             # CREATE ROOM
-            if action == "CREATE_ROOM":
+            elif action == "CREATE_ROOM":
                 nickname = data.get("nickname", "Host")
                 focus_mins = data.get("focus_minutes", 25)
                 penalty_secs = data.get("penalty_seconds", 30)
+                # TODO - get the break settings
                 
                 current_room = generate_room_code()
                 
@@ -50,6 +57,7 @@ async def handle_client(websocket):
                     },
                     "clients": {websocket: nickname}
                 }
+                # TODO  - add break details to room settings
                 
                 response = {
                     "code": "ROOM_CREATED",
@@ -79,6 +87,7 @@ async def handle_client(websocket):
                     "penalty_seconds": ROOMS[current_room]["settings"]["penalty_seconds"],
                 }
                 await websocket.send(json.dumps(settings_payload))
+                # TODO - send the break details
 
                 room_members = list(ROOMS[current_room]["clients"].values())
 

@@ -3,8 +3,10 @@ from pathlib import Path
 # Define used paths
 CORE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = CORE_DIR.parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
 SHAME_GALLERY_PATH = PROJECT_ROOT / "data" / "shame_gallery"
 TEST_GALLERY_PATH = SHAME_GALLERY_PATH / "test"
+
 
 def initialize_directories():
     # ensures all necessary data and output directories exist
@@ -16,6 +18,7 @@ def initialize_directories():
 
     print("Project directories verified and ready.")
 
+
 def get_next_image_index(directory, prefix):
     if not directory.exists():
         return 0
@@ -23,7 +26,7 @@ def get_next_image_index(directory, prefix):
     max_index = -1
 
     for file_path in directory.glob(f"{prefix}*.png"):
-        stem = file_path.stem # remove extension
+        stem = file_path.stem  # remove extension
         num_str = stem.replace(prefix, "")
         index = int(num_str)
 

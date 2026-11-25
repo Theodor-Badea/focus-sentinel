@@ -1,0 +1,37 @@
+Screen {
+    layout: vertical;
+    background: #1e1e1e;
+}
+
+#main-area {
+    height: 1fr;
+}
+
+#left-pane {
+    width: 38%;
+    border: solid #444444;
+    padding: 1;
+    background: #252526;
+}
+
+#right-pane {
+    width: 62%;
+    border: solid #444444;
+    padding: 1;
+    background: #1e1e1e;
+}
+
+#timer-box {
+    height: 5;
+    content-align: center middle;
+    border: heavy #0e639c;
+    text-style: bold;
+    background: #2d2d2d;
+    color: #4ec9b0;
+}
+
+#command-input {
+    dock: bottom;
+    background: #333333;
+    border: tall #0e639c;
+}
