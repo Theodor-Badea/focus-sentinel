@@ -16,12 +16,17 @@ class PomodoroTimer:
         self.last_check_time = 0
 
         self.distractions = []
+        self.log_callback = print
+
+    def _log(self, message: str):
+        if self.log_callback:
+            self.log_callback(message)
 
     def start(self):
         self.state = "FOCUS"
         self.remaining_seconds = self.focus_duration
         self.last_check_time = time.time()
-        print("Pomodoro: The study session has started!")
+        self._log("Pomodoro: The study session has started!")
 
     def update_time(self):
         if self.state == "IDLE" or self.state == "COMPLETED":
@@ -38,7 +43,7 @@ class PomodoroTimer:
             if self.remaining_seconds <= 0:
                 self.remaining_seconds = 0
                 self.state = "COMPLETED"
-                print("Pomodoro: Congrats! The session is over!")
+                self._log("Pomodoro: Congrats! The session is over!")
         
         elif self.state == "PAUSED":
             self.total_wasted_seconds = self.total_wasted_seconds + elapsed_seconds
@@ -61,13 +66,13 @@ class PomodoroTimer:
 
             self.remaining_seconds = min(self.remaining_seconds, self.focus_duration)
             
-            print(f"Pomodoro: PAUSE! You have been given +{self.penalty_seconds}s penalization.")
+            self._log(f"Pomodoro: PAUSE! You have been given +{self.penalty_seconds}s penalization.")
 
     def resume(self):
         if self.state == "PAUSED":
             self.update_time()
             self.state = "FOCUS"
-            print("Pomodoro: You've put down your phone. The timer has resumed!")
+            self._log("Pomodoro: You've put down your phone. The timer has resumed!")
     
     def get_time_string(self):
         total_secs = int(self.remaining_seconds)

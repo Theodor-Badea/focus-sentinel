@@ -11,6 +11,11 @@ class StudyRoomClient:
         self.websocket = None
         self.timer = PomodoroTimer(focus_minutes = 25, penalty_seconds = 30)
         self.log_callback = print
+        self.state_callback = None
+
+    def _notify_state(self):
+        if self.state_callback:
+            self.state_callback()
 
     def log(self, message: str):
         self.log_callback(message)
@@ -31,6 +36,10 @@ class StudyRoomClient:
                 data = json.loads(raw_message)
                 self.handle_server_message(data)
         except websockets.exceptions.ConnectionClosed:
+            self.websocket = None
+            self.room_code = None
+            self.members = []
+            self._notify_state()
             self.log("[yellow]Disconnected from the relay server.[/yellow]")
 
     async def connect(self, uri: str, action_payload: dict):
@@ -38,8 +47,11 @@ class StudyRoomClient:
             self.websocket = await websockets.connect(uri)
             await self.websocket.send(json.dumps(action_payload))
             asyncio.create_task(self.listen_loop())
+            self._notify_state()
             self.log(f"[green]Connected to relay server at {uri}[/green]")
         except Exception as e:
+            self.websocket = None
+            self._notify_state()
             self.log(f"[red]Could not connect to relay server: {e}[/red]")
             self.log("[yellow]Running in offline mode.[/yellow]")
 
@@ -77,17 +89,36 @@ class StudyRoomClient:
 
         if code == "ROOM_CREATED":
             self.room_code = data.get("room_code")
+            self.members = data.get("members", [self.nickname])
+            self._notify_state()
             self.log_callback(f"[green]Room created successfully! Room Code: [bold]{self.room_code}[/bold][/green]")
+
+        elif code == "ROOM_NOT_FOUND":
+            self.room_code = None
+            self.members = []
+            self._notify_state()
+            self.log_callback("[red]Room not found. Check the 4-character code and try again.[/red]")
 
         elif code == "SYNC_POMODORO":
             focus_minutes = data.get("focus_minutes", 25)
             penalty_seconds = data.get("penalty_seconds", 30)
             self.sync_settings(focus_minutes, penalty_seconds)
+            self._notify_state()
             self.log_callback(f"[blue]Pomodoro synced: {focus_minutes}m focus | {penalty_seconds}s penalty[/blue]")
 
         elif code == "ROOM_UPDATE":
             self.members = data.get("members", [])
+            self._notify_state()
             self.log_callback(f"[cyan]Room members updated: {', '.join(self.members)}[/cyan]")
+
+        elif code == "SOMEONE_LEFT":
+            leaving = data.get("nickname", "Someone")
+            if "members" in data:
+                self.members = data["members"]
+            elif leaving in self.members:
+                self.members = [m for m in self.members if m != leaving]
+            self._notify_state()
+            self.log_callback(f"[yellow]{leaving} left the room.[/yellow]")
 
         elif code == "SHAME_DETECTED":
             responsible = data.get("responsible", "Someone")

@@ -62,6 +62,7 @@ async def handle_client(websocket):
                 response = {
                     "code": "ROOM_CREATED",
                     "room_code": current_room,
+                    "members": [nickname],
                 }
                 await websocket.send(json.dumps(response))
                 print(f"Room {current_room} created by {nickname}")
@@ -96,7 +97,7 @@ async def handle_client(websocket):
                     "code": "ROOM_UPDATE",
                     "members": room_members
                 }
-                await broadcast(current_room, room_update_payload, exclude_ws=websocket)
+                await broadcast(current_room, room_update_payload)
                 print(f"{nickname} joined room {current_room}")
                 print(f"Updated list of room members: {room_members}")
 
@@ -123,9 +124,11 @@ async def handle_client(websocket):
                 del ROOMS[current_room]["clients"][websocket]
                 
                 # Notify remaining members
+                remaining_members = list(ROOMS[current_room]["clients"].values())
                 left_payload = {
                     "code": "SOMEONE_LEFT",
-                    "nickname": leaving_nickname
+                    "nickname": leaving_nickname,
+                    "members": remaining_members,
                 }
                 await broadcast(current_room, left_payload)
                 print(f"{leaving_nickname} left room {current_room}")
