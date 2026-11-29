@@ -105,6 +105,8 @@ class ShameMonitor:
                             "nickname": self.client.nickname,
                         }
                         await self.client.websocket.send(json.dumps(payload))
+                        # TODO - check why the message was not sent to the server
+                        # TODO - check why the timer was not stopped in the promodoro
 
                     self._shame_img_count += 1
                 else:
