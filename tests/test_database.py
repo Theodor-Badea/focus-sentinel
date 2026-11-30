@@ -53,6 +53,16 @@ def run_tests():
     else:
         print("ERROR: Distraction data is wrong.")
 
+    # Stop the session early and check if status becomes STOPPED
+    db.stop_session(session_id)
+    cursor.execute("SELECT status FROM sessions WHERE id = 1")
+    status_data = cursor.fetchone()
+
+    if status_data == ("STOPPED",):
+        print("OK: Session status updated to STOPPED.")
+    else:
+        print("ERROR: Session status is wrong.")
+
     conn.close()
 
     # Delete the test database
