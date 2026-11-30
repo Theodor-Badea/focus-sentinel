@@ -8,6 +8,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Header, Input, ListItem, ListView, RichLog, Static
 
+from core.analytics import FocusAnalytics
 from core.database import DatabaseManager
 from core.task_manager import TaskManager
 from remote.client import StudyRoomClient
@@ -51,6 +52,7 @@ class FocusSentinelTUI(App):
         self.client = client
         self.db = db
         self.task_manager = TaskManager(db)
+        self.analytics = FocusAnalytics(db)
         self.current_session_id = None
         self.client.log_callback = self.log_event
         self.client.timer.log_callback = self.log_event
@@ -146,6 +148,9 @@ class FocusSentinelTUI(App):
             self.log_event(
                 "  [green]/clear[/]               - Remove all completed tasks"
             )
+            self.log_event(
+                "  [green]/stats[/]               - Show focus and task analytics"
+            )
             self.log_event("  [green]/name <name>[/]         - Change your nickname")
             self.log_event(
                 "  [green]/connect <uri>[/]       - Connect to relay server (ws:// or wss://)"
@@ -213,6 +218,27 @@ class FocusSentinelTUI(App):
                 self.log_event(
                     f"[green]Cleared {len(done_items)} completed task(s).[/green]"
                 )
+
+        elif command == "/stats":
+            report = self.analytics.get_summary_report(self.client.nickname)
+            self.log_event(
+                f"[bold cyan]--- Focus Analytics ({self.client.nickname}) ---[/]"
+            )
+            self.log_event(
+                f"  Sessions: [bold]{report['completed_sessions']}/{report['total_sessions']}[/] completed "
+                f"([green]{report['total_planned_minutes']} min[/])"
+            )
+            self.log_event(
+                f"  Clean sessions: [bold]{report['clean_sessions']}[/] | "
+                f"Distractions: [bold]{report['total_distractions']}[/] "
+                f"(avg {report['avg_distractions_per_session']}/session)"
+            )
+            self.log_event(
+                f"  Tasks: [bold]{report['completed_tasks']}/{report['total_tasks']}[/] completed "
+                f"([green]{report['completion_rate']}%[/]) | "
+                f"Est. Pomodoros: [bold]{report['total_estimated_pomodoros']}[/]"
+            )
+            self.log_event(f"  Focus Score: [bold green]{report['focus_score']}%[/]")
 
         elif command == "/name":
             if args:
