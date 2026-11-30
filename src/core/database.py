@@ -95,20 +95,27 @@ class DatabaseManager:
         conn.commit()
         conn.close()
 
-    def complete_session(self, session_id):
+    def update_session_status(self, session_id, status):
         conn = self.get_connection()
         cursor = conn.cursor()
 
-        # Update the session status to COMPLETED
-
+        # Update the session status to the given value
         cursor.execute(
             """
             UPDATE sessions
             SET status = ?
             WHERE id = ?
         """,
-            ("COMPLETED", session_id),
+            (status, session_id),
         )
 
         conn.commit()
         conn.close()
+
+    def complete_session(self, session_id):
+        # Update the session status to COMPLETED
+        self.update_session_status(session_id, "COMPLETED")
+
+    def stop_session(self, session_id):
+        # Mark an early stopped session as STOPPED instead of COMPLETED
+        self.update_session_status(session_id, "STOPPED")
