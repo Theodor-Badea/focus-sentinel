@@ -66,6 +66,7 @@ class RelayServer:
                     response = {
                         "code": "ROOM_CREATED",
                         "room_code": current_room,
+                        "members": [nickname],
                     }
                     await websocket.send(json.dumps(response))
                     print(f"Room {current_room} created by {nickname}")
@@ -99,7 +100,7 @@ class RelayServer:
                         "code": "ROOM_UPDATE",
                         "members": room_members,
                     }
-                    await self.broadcast(current_room, room_update_payload, exclude_ws=websocket)
+                    await self.broadcast(current_room, room_update_payload)
                     print(f"{nickname} joined room {current_room}")
                     print(f"Updated list of room members: {room_members}")
 
@@ -126,9 +127,11 @@ class RelayServer:
                     del self.rooms[current_room]["clients"][websocket]
 
                     # Notify remaining members
+                    remaining_members = list(self.rooms[current_room]["clients"].values())
                     left_payload = {
                         "code": "SOMEONE_LEFT",
                         "nickname": leaving_nickname,
+                        "members": remaining_members,
                     }
                     await self.broadcast(current_room, left_payload)
                     print(f"{leaving_nickname} left room {current_room}")
