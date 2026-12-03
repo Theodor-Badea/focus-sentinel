@@ -204,3 +204,84 @@ SettingsModal {
 #settings-actions Button {
     margin-left: 1;
 }
+
+WallOfShameModal {
+    align: center middle;
+    background: $background 70%;
+}
+
+#shame-dialog {
+    width: 90%;
+    height: 85%;
+    background: $surface;
+    color: $text;
+    border: round $error;
+    border-title-color: $error;
+    border-title-style: bold;
+    border-subtitle-color: $text-muted;
+    padding: 1 2;
+}
+
+#shame-body {
+    height: 1fr;
+}
+
+#shame-list-pane {
+    width: 34%;
+    min-width: 26;
+    background: $background;
+    border: round $border;
+    border-title-color: $text;
+    border-title-style: bold;
+    padding: 0 1;
+    margin-right: 1;
+}
+
+#shame-list {
+    height: 1fr;
+    background: transparent;
+}
+
+ShameListItem {
+    padding: 0 1;
+}
+
+ShameListItem:hover {
+    background: $panel;
+}
+
+#shame-preview-pane {
+    width: 1fr;
+    background: $background;
+    border: round $border;
+    border-title-color: $text;
+    border-title-style: bold;
+    border-subtitle-color: $text-muted;
+    padding: 0 1;
+}
+
+#shame-meta {
+    height: auto;
+    border-bottom: solid $border;
+    padding-bottom: 1;
+    margin-bottom: 1;
+}
+
+#shame-preview-scroll {
+    height: 1fr;
+}
+
+#shame-preview {
+    width: auto;
+    height: auto;
+}
+
+#shame-actions {
+    height: auto;
+    align: right middle;
+    margin-top: 1;
+}
+
+#shame-actions Button {
+    margin-left: 1;
+}

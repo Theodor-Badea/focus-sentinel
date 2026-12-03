@@ -1,7 +1,7 @@
 import os
 import sqlite3
 
-from core.structure import DATA_DIR
+from core.structure import DATA_DIR, resolve_shame_path
 
 
 # Manages the SQLite database for storing focus sessions and distractions
@@ -119,3 +119,76 @@ class DatabaseManager:
     def stop_session(self, session_id):
         # Mark an early stopped session as STOPPED instead of COMPLETED
         self.update_session_status(session_id, "STOPPED")
+
+    def get_distractions(self, session_id=None):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        query = """
+            SELECT
+                d.id,
+                d.session_id,
+                COALESCE(s.nickname, 'Unknown') AS nickname,
+                COALESCE(s.planned_minutes, 0) AS planned_minutes,
+                COALESCE(s.status, 'UNKNOWN') AS session_status,
+                d.camera_image_path,
+                d.desktop_screenshot_path
+            FROM distractions d
+            LEFT JOIN sessions s ON d.session_id = s.id
+        """
+        params = ()
+        if session_id is not None:
+            query += " WHERE d.session_id = ?"
+            params = (session_id,)
+        query += " ORDER BY d.id DESC"
+
+        cursor.execute(query, params)
+        rows = cursor.fetchall()
+        conn.close()
+
+        distractions = []
+        for row in rows:
+            cam_path = resolve_shame_path(row[5])
+            screen_path = resolve_shame_path(row[6])
+            distractions.append(
+                {
+                    "id": row[0],
+                    "session_id": row[1],
+                    "nickname": row[2],
+                    "planned_minutes": row[3],
+                    "session_status": row[4],
+                    "camera_image_path": str(cam_path) if cam_path else "",
+                    "desktop_screenshot_path": str(screen_path) if screen_path else "",
+                    "camera_exists": bool(cam_path and cam_path.is_file()),
+                    "desktop_exists": bool(screen_path and screen_path.is_file()),
+                }
+            )
+        return distractions
+
+    def delete_distraction(self, distraction_id):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT camera_image_path, desktop_screenshot_path
+            FROM distractions
+            WHERE id = ?
+            """,
+            (distraction_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            conn.close()
+            return None
+
+        cursor.execute("DELETE FROM distractions WHERE id = ?", (distraction_id,))
+        conn.commit()
+        conn.close()
+
+        cam_path = resolve_shame_path(row[0])
+        screen_path = resolve_shame_path(row[1])
+        return {
+            "camera_image_path": str(cam_path) if cam_path else "",
+            "desktop_screenshot_path": str(screen_path) if screen_path else "",
+        }
