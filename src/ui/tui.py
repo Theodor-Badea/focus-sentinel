@@ -634,6 +634,30 @@ class FocusSentinelTUI(App):
         self.log_event(f"[red]No task found matching '{query.strip()}'.[/red]")
         return None
 
+    async def _sync_task_list_from_db(self) -> None:
+        task_list = self.query_one("#task-list", ListView)
+        await task_list.clear()
+        for task in self.task_manager.get_all_tasks():
+            is_done = task["status"] == "COMPLETED"
+            task_list.append(
+                TaskListItem(task["title"], done=is_done, task_id=task["id"])
+            )
+
+    def _toggle_task_item(self, item: TaskListItem) -> None:
+        if item.task_id is not None:
+            new_status = self.task_manager.toggle_task_status(item.task_id)
+            if new_status is not None:
+                item.done = new_status == "COMPLETED"
+                item._label.update(item._format_label())
+        else:
+            item.toggle()
+        status = "done" if item.done else "not done"
+        self.log_event(f"[green]Marked task as {status}:[/] {item.task_text}")
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        if isinstance(event.item, TaskListItem):
+            self._toggle_task_item(event.item)
+
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         cmd = event.value.strip()
         event.input.clear()
@@ -648,6 +672,7 @@ class FocusSentinelTUI(App):
             self.log_event("[bold cyan]--- Available Commands ---[/]")
             self.log_event("  [green]/start[/]               - Start local focus session (saves to DB)")
             self.log_event("  [green]/task <desc>[/]         - Add a task to your list")
+            self.log_event("  [green]/tasks \\[status][/]      - List tasks (all, pending, or completed)")
             self.log_event("  [green]/done <name>[/]         - Toggle a task as done/undone by name")
             self.log_event("  [green]/remove <name>[/]       - Remove a task by name")
             self.log_event("  [green]/clear[/]               - Remove all completed tasks")
@@ -667,14 +692,40 @@ class FocusSentinelTUI(App):
             self.action_start_timer()
 
         elif command == "/task":
-            if args:
-                title = args.strip()
-                task_id = self.task_manager.add_task(title)
+            title = args.strip()
+            if title:
+                try:
+                    task_id = self.task_manager.add_task(title)
+                except ValueError as e:
+                    self.log_event(f"[red]{e}[/red]")
+                    return
                 task_list = self.query_one("#task-list", ListView)
                 task_list.append(TaskListItem(title, done=False, task_id=task_id))
                 self.log_event(f"Added task: [bold]{title}[/bold]")
             else:
                 self.log_event("[red]Usage: /task <description>[/red]")
+
+        elif command == "/tasks":
+            status_arg = args.strip().upper()
+            if status_arg in ("", "ALL"):
+                status_filter = None
+                header = "All Tasks"
+                await self._sync_task_list_from_db()
+            elif status_arg in ("PENDING", "COMPLETED"):
+                status_filter = status_arg
+                header = f"{status_arg.title()} Tasks"
+            else:
+                self.log_event("[red]Usage: /tasks \\[pending|completed][/red]")
+                return
+
+            tasks = self.task_manager.get_all_tasks(status=status_filter)
+            self.log_event(f"[bold cyan]--- {header} ({len(tasks)}) ---[/]")
+            if not tasks:
+                self.log_event("  [dim]No tasks found.[/dim]")
+            else:
+                for task in tasks:
+                    mark = "✓" if task["status"] == "COMPLETED" else "○"
+                    self.log_event(f"  {mark} [bold]{task['title']}[/bold] [dim](#{task['id']})[/dim]")
 
         elif command == "/done":
             if not args.strip():
@@ -682,11 +733,7 @@ class FocusSentinelTUI(App):
             else:
                 target = self._find_task_by_name(args)
                 if target:
-                    target.toggle()
-                    if target.task_id is not None:
-                        self.task_manager.toggle_task_status(target.task_id)
-                    status = "done" if target.done else "not done"
-                    self.log_event(f"[green]Marked task as {status}:[/] {target.task_text}")
+                    self._toggle_task_item(target)
 
         elif command in ("/remove", "/delete"):
             if not args.strip():
