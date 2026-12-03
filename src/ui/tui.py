@@ -9,6 +9,7 @@ from PIL import Image
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.widgets import (
@@ -420,7 +421,7 @@ class FocusSentinelTUI(App):
             with Vertical(id="left-pane"):
                 with Vertical(id="timer-card") as timer_card:
                     timer_card.border_title = "Focus Timer"
-                    yield Static("25:00\n[IDLE]", id="timer-box")
+                    yield Static("25:00\n[IDLE]", id="timer-box", markup=False)
                 with Vertical(id="tasks-card") as tasks_card:
                     tasks_card.border_title = "Tasks"
                     tasks_card.border_subtitle = "/task <name>"
@@ -472,12 +473,19 @@ class FocusSentinelTUI(App):
         else:
             self.sub_title = f"{self.client.nickname} · Offline · {mode}"
 
+    def _main_screen(self):
+        return self.screen_stack[0] if self.screen_stack else self.screen
+
     def refresh_room_panel(self) -> None:
         if not self.is_mounted:
             return
-        room_card = self.query_one("#room-card", Vertical)
-        status_widget = self.query_one("#room-status", Static)
-        members_widget = self.query_one("#room-members", Static)
+        try:
+            screen = self._main_screen()
+            room_card = screen.query_one("#room-card", Vertical)
+            status_widget = screen.query_one("#room-status", Static)
+            members_widget = screen.query_one("#room-members", Static)
+        except NoMatches:
+            return
 
         if self.client.room_code:
             members = self.client.members or [self.client.nickname]
@@ -506,13 +514,21 @@ class FocusSentinelTUI(App):
         self._update_subtitle()
 
     def log_event(self, message: str) -> None:
-        if self.is_mounted:
-            self.query_one("#activity-log", RichLog).write(message)
+        if not self.is_mounted:
+            return
+        try:
+            self._main_screen().query_one("#activity-log", RichLog).write(message)
+        except NoMatches:
+            return
 
     def update_timer_ui(self) -> None:
         self.client.timer.update_time()
-        timer_card = self.query_one("#timer-card", Vertical)
-        timer_box = self.query_one("#timer-box", Static)
+        try:
+            screen = self._main_screen()
+            timer_card = screen.query_one("#timer-card", Vertical)
+            timer_box = screen.query_one("#timer-box", Static)
+        except NoMatches:
+            return
         time_str = self.client.timer.get_time_string()
         state = self.client.timer.state
         timer_box.update(Text(f"{time_str}\n[{state}]"))
@@ -635,12 +651,13 @@ class FocusSentinelTUI(App):
             self.log_event("  [green]/done <name>[/]         - Toggle a task as done/undone by name")
             self.log_event("  [green]/remove <name>[/]       - Remove a task by name")
             self.log_event("  [green]/clear[/]               - Remove all completed tasks")
-            self.log_event("  [green]/stats[/]               - Show focus and task analytics")
+            self.log_event("  [green]/stats \\[all][/]         - Show focus and task analytics")
             self.log_event("  [green]/shame[/]               - Open Wall of Shame gallery")
             self.log_event("  [green]/name <name>[/]         - Change your nickname")
             self.log_event("  [green]/settings[/]            - Open mini menu for default settings & stats")
-            self.log_event("  [green]/theme [light|dark][/]  - Switch or toggle Light/Dark mode")
-            self.log_event("  [green]/connect <uri>[/]       - Connect to relay server (ws:// or wss://)")
+            self.log_event("  [green]/theme \\[light|dark][/]  - Switch or toggle Light/Dark mode")
+            self.log_event("  [green]/connect \\[uri][/]       - Connect to relay server (default ws://localhost:8765)")
+            self.log_event("  [green]/disconnect[/]          - Disconnect from relay server")
             self.log_event("  [green]/create <mins> <sec>[/] - Create a multiplayer study room")
             self.log_event("  [green]/join <code>[/]         - Join an existing 4-character room")
             self.log_event("  [green]/help[/]                - Show this help menu")
@@ -698,9 +715,12 @@ class FocusSentinelTUI(App):
                 self.log_event(f"[green]Cleared {len(done_items)} completed task(s).[/green]")
 
         elif command == "/stats":
-            report = self.analytics.get_summary_report(self.client.nickname)
+            show_all = args.strip().lower() == "all"
+            target_nick = None if show_all else self.client.nickname
+            title = "All Users" if show_all else self.client.nickname
+            report = self.analytics.get_summary_report(target_nick)
             self.log_event(
-                f"[bold cyan]--- Focus Analytics ({self.client.nickname}) ---[/]"
+                f"[bold cyan]--- Focus Analytics ({title}) ---[/]"
             )
             self.log_event(
                 f"  Sessions: [bold]{report['completed_sessions']}/{report['total_sessions']}[/] completed "
@@ -749,20 +769,25 @@ class FocusSentinelTUI(App):
                 self._update_subtitle()
                 self.log_event("[cyan]Switched to Dark mode.[/cyan]")
             else:
-                self.log_event("[red]Usage: /theme [light|dark][/red]")
+                self.log_event("[red]Usage: /theme \\[light|dark][/red]")
 
         elif command == "/connect":
-            if args:
-                self.log_event(f"[cyan]Connecting to relay server at {args}...[/cyan]")
-                uri = args.strip()
-                action_payload = {
-                    "action": "CONNECT",
-                    "nickname": self.client.nickname,
-                }
-                await self.client.connect(uri, action_payload)
+            uri = args.strip() or "ws://localhost:8765"
+            self.log_event(f"[cyan]Connecting to relay server at {uri}...[/cyan]")
+            action_payload = {
+                "action": "CONNECT",
+                "nickname": self.client.nickname,
+            }
+            await self.client.connect(uri, action_payload)
+            self.refresh_room_panel()
+
+        elif command == "/disconnect":
+            if self.client.websocket:
+                await self.client.disconnect()
                 self.refresh_room_panel()
+                self.log_event("[yellow]Disconnected from relay server.[/yellow]")
             else:
-                self.log_event("[red]Usage: /connect <ws:// or wss://uri>[/red]")
+                self.log_event("[yellow]Already offline.[/yellow]")
 
         elif command == "/create":
             durations = args.split()
@@ -770,7 +795,7 @@ class FocusSentinelTUI(App):
                 focus_m = int(durations[0]) if durations else self.settings.default_focus_minutes
                 penalty_s = int(durations[1]) if len(durations) > 1 else self.settings.default_penalty_seconds
             except ValueError:
-                self.log_event("[red]Usage: /create [focus_minutes] [penalty_seconds][/red]")
+                self.log_event("[red]Usage: /create \\[focus_minutes] \\[penalty_seconds][/red]")
                 return
 
             await self.client.create_room(focus_m, penalty_s)
@@ -785,6 +810,7 @@ class FocusSentinelTUI(App):
 
         elif command == "/quit":
             await self.monitor.stop()
+            await self.client.disconnect()
             if self.current_session_id:
                 if self.client.timer.state == "COMPLETED":
                     self.db.complete_session(self.current_session_id)

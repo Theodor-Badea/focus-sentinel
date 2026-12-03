@@ -43,8 +43,18 @@ class StudyRoomClient:
             self._notify_state()
             self.log("[yellow]Disconnected from the relay server.[/yellow]")
 
+    async def disconnect(self):
+        if self.websocket:
+            await self.websocket.close()
+        self.websocket = None
+        self.room_code = None
+        self.members = []
+        self._notify_state()
+
     async def connect(self, uri: str, action_payload: dict):
         try:
+            if self.websocket:
+                await self.disconnect()
             self.websocket = await websockets.connect(uri)
             await self.websocket.send(json.dumps(action_payload))
             asyncio.create_task(self.listen_loop())
@@ -77,7 +87,7 @@ class StudyRoomClient:
             self.log("[red]Not connected to a server. Use /connect first.[/red]")
             return
             
-        self.room_code = room_code.upper()
+        self.room_code = room_code.strip().upper()
         payload = {
             "action": "JOIN_ROOM",
             "nickname": self.nickname,
