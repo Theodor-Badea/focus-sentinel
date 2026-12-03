@@ -11,8 +11,6 @@ def detect_phone(frame, log_callback=None):
 
     for r in results:
         for box in r.boxes:
-            # TODO - check https://docs.ultralytics.com/datasets/detect/coco for other objects the AI should detect
-
             if box.cls == 67:
                 phone_found_in_list = True
                 if log_callback:

@@ -1,7 +1,10 @@
 import asyncio
 import json
+
 import websockets
+
 from core.pomodoro import PomodoroTimer
+
 
 class StudyRoomClient:
     def __init__(self, nickname: str):
@@ -20,7 +23,6 @@ class StudyRoomClient:
     def log(self, message: str):
         self.log_callback(message)
 
-    # TODO - add break settings too
     def sync_settings(self, focus_minutes:int, penalty_seconds: int):
         self.timer.focus_duration = focus_minutes * 60
         self.timer.remaining_seconds = focus_minutes * 60
@@ -30,7 +32,6 @@ class StudyRoomClient:
         self.members = members
 
     async def listen_loop(self):
-        """Continuously listens for server broadcasts"""
         try:
             async for raw_message in self.websocket:
                 data = json.loads(raw_message)
@@ -49,7 +50,7 @@ class StudyRoomClient:
             asyncio.create_task(self.listen_loop())
             self._notify_state()
             self.log(f"[green]Connected to relay server at {uri}[/green]")
-        except Exception as e:
+        except (websockets.exceptions.WebSocketException, OSError, ValueError) as e:
             self.websocket = None
             self._notify_state()
             self.log(f"[red]Could not connect to relay server: {e}[/red]")
@@ -84,6 +85,32 @@ class StudyRoomClient:
         }
         await self.websocket.send(json.dumps(payload))
         self.log(f"[green]Joining room {self.room_code}...[/green]")
+
+    def set_local_nickname(self, new_nickname: str) -> str:
+        clean_name = new_nickname.strip()
+        if not clean_name:
+            return self.nickname
+        old_name = self.nickname
+        self.nickname = clean_name
+        if old_name in self.members:
+            self.members = [
+                clean_name if m == old_name else m for m in self.members
+            ]
+        self._notify_state()
+        return clean_name
+
+    async def send_nickname_update(self):
+        if self.websocket:
+            payload = {
+                "action": "CHANGE_NAME",
+                "nickname": self.nickname,
+            }
+            await self.websocket.send(json.dumps(payload))
+
+    async def change_nickname(self, new_nickname: str):
+        if new_nickname.strip():
+            self.set_local_nickname(new_nickname)
+            await self.send_nickname_update()
     def handle_server_message(self, data: dict):
         code = data.get("code")
 

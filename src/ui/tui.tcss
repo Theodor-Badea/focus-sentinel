@@ -25,11 +25,12 @@ Header {
 }
 
 #timer-card {
-    height: 7;
+    height: 9;
     background: $surface;
     border: round $primary;
     border-title-color: $primary;
     border-title-style: bold;
+    border-subtitle-color: $text-muted;
     padding: 0 1;
     margin-bottom: 1;
 }
@@ -152,6 +153,7 @@ SettingsModal {
 #settings-dialog {
     width: 56;
     height: auto;
+    max-height: 90%;
     background: $surface;
     color: $text;
     border: round $primary;
@@ -159,6 +161,11 @@ SettingsModal {
     border-title-style: bold;
     border-subtitle-color: $text-muted;
     padding: 1 2;
+}
+
+#settings-fields {
+    height: auto;
+    max-height: 1fr;
 }
 
 #settings-stats {
