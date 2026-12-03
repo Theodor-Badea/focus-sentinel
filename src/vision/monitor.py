@@ -124,6 +124,12 @@ class ShameMonitor:
         camera_unavailable_logged = False
         try:
             while self.client.timer.state in ("FOCUS", "PAUSED"):
+                if self.client.timer.state == "PAUSED" and getattr(
+                    self.client.timer, "manual_paused", False
+                ):
+                    await asyncio.sleep(1)
+                    continue
+
                 frame = await asyncio.to_thread(self._capture_frame_sync)
                 if frame is None:
                     if not camera_unavailable_logged:

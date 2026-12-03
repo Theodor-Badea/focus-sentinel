@@ -387,7 +387,9 @@ class FocusSentinelTUI(App):
     BINDINGS: ClassVar = [
         ("ctrl+c", "quit", "Quit"),
         ("q", "quit", "Quit"),
-        ("s", "start_timer", "Start Focus"),
+        ("s", "start_timer", "Start/Resume"),
+        ("p", "pause_timer", "Pause"),
+        ("x", "stop_timer", "Stop/Reset"),
         ("w", "open_shame_wall", "Wall of Shame"),
         ("t", "toggle_theme", "Light/Dark"),
         ("o", "open_settings", "Settings"),
@@ -599,7 +601,9 @@ class FocusSentinelTUI(App):
         self.query_one("#command-input", Input).focus()
 
     def action_start_timer(self) -> None:
-        if self.client.timer.state != "FOCUS":
+        if self.client.timer.state == "PAUSED":
+            self.client.timer.resume(manual=True)
+        elif self.client.timer.state != "FOCUS":
             planned_mins = int(self.client.timer.focus_duration // 60)
             self.current_session_id = self.db.save_new_session(
                 self.client.nickname, planned_mins
@@ -610,6 +614,22 @@ class FocusSentinelTUI(App):
 
             self.client.timer.start()
             self.monitor.start(self.current_session_id)
+        self.update_timer_ui()
+
+    def action_pause_timer(self) -> None:
+        if self.client.timer.state == "FOCUS":
+            self.client.timer.pause()
+        elif self.client.timer.state == "PAUSED":
+            self.client.timer.resume(manual=True)
+        self.update_timer_ui()
+
+    async def action_stop_timer(self) -> None:
+        await self.monitor.stop()
+        if self.current_session_id is not None:
+            if self.client.timer.state != "COMPLETED":
+                self.db.stop_session(self.current_session_id)
+            self.current_session_id = None
+        self.client.timer.stop()
         self.update_timer_ui()
 
     def _find_task_by_name(self, query: str) -> TaskListItem | None:
@@ -670,7 +690,10 @@ class FocusSentinelTUI(App):
 
         if command == "/help":
             self.log_event("[bold cyan]--- Available Commands ---[/]")
-            self.log_event("  [green]/start[/]               - Start local focus session (saves to DB)")
+            self.log_event("  [green]/start[/]               - Start or resume focus session")
+            self.log_event("  [green]/pause[/]               - Pause active focus timer")
+            self.log_event("  [green]/resume[/]              - Resume paused focus timer")
+            self.log_event("  [green]/stop[/]                - Stop and reset focus timer")
             self.log_event("  [green]/task <desc>[/]         - Add a task to your list")
             self.log_event("  [green]/tasks \\[status][/]      - List tasks (all, pending, or completed)")
             self.log_event("  [green]/done <name>[/]         - Toggle a task as done/undone by name")
@@ -690,6 +713,27 @@ class FocusSentinelTUI(App):
 
         elif command == "/start":
             self.action_start_timer()
+
+        elif command == "/pause":
+            if self.client.timer.state == "FOCUS":
+                self.client.timer.pause()
+                self.update_timer_ui()
+            else:
+                self.log_event("[yellow]Timer is not running in FOCUS mode.[/yellow]")
+
+        elif command == "/resume":
+            if self.client.timer.state == "PAUSED":
+                self.client.timer.resume(manual=True)
+                self.update_timer_ui()
+            else:
+                self.log_event("[yellow]Timer is not paused.[/yellow]")
+
+        elif command in ("/stop", "/reset"):
+            if self.client.timer.state != "IDLE" or self.current_session_id is not None:
+                await self.action_stop_timer()
+            else:
+                self.client.timer.stop()
+                self.update_timer_ui()
 
         elif command == "/task":
             title = args.strip()
