@@ -24,6 +24,8 @@ class CommandHandler:
             self._handle_pause()
         elif command == "/resume":
             self._handle_resume()
+        elif command == "/break":
+            await self._handle_break(args)
         elif command in ("/stop", "/reset"):
             await self._handle_stop()
         elif command == "/task":
@@ -66,6 +68,7 @@ class CommandHandler:
         self.app.log_event("  [green]/start[/]               - Start or resume focus session")
         self.app.log_event("  [green]/pause[/]               - Pause active focus timer")
         self.app.log_event("  [green]/resume[/]              - Resume paused focus timer")
+        self.app.log_event("  [green]/break \\[mins][/]        - Start a break timer")
         self.app.log_event("  [green]/stop[/]                - Stop and reset focus timer")
         self.app.log_event("  [green]/task <desc>[/]         - Add a task to your list")
         self.app.log_event("  [green]/tasks \\[status][/]      - List tasks (all, pending, or completed)")
@@ -97,6 +100,18 @@ class CommandHandler:
             self.app.update_timer_ui()
         else:
             self.app.log_event("[yellow]Timer is not paused.[/yellow]")
+
+    async def _handle_break(self, args: str) -> None:
+        break_mins = None
+        if args.strip():
+            try:
+                break_mins = int(args.strip())
+                if break_mins < 1:
+                    raise ValueError
+            except ValueError:
+                self.app.log_event("[red]Usage: /break \\[minutes][/red]")
+                return
+        await self.app.action_start_break(break_minutes=break_mins)
 
     async def _handle_stop(self) -> None:
         if self.app.client.timer.state != "IDLE" or self.app.current_session_id is not None:

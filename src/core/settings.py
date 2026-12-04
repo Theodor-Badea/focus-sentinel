@@ -8,6 +8,7 @@ DEFAULT_SETTINGS_PATH = PROJECT_ROOT / "data" / "settings.json"
 DEFAULT_SETTINGS = {
     "nickname": "Anonymous",
     "default_focus_minutes": 25,
+    "default_break_minutes": 5,
     "default_penalty_seconds": 30,
     "theme": "sentinel-dark",
     "completed_sessions": 0,
@@ -50,6 +51,11 @@ class SettingsManager:
             focus_minutes = DEFAULT_SETTINGS["default_focus_minutes"]
 
         try:
+            break_minutes = max(1, int(data.get("default_break_minutes", 5)))
+        except (TypeError, ValueError):
+            break_minutes = DEFAULT_SETTINGS["default_break_minutes"]
+
+        try:
             penalty_seconds = max(0, int(data.get("default_penalty_seconds", 30)))
         except (TypeError, ValueError):
             penalty_seconds = DEFAULT_SETTINGS["default_penalty_seconds"]
@@ -66,6 +72,7 @@ class SettingsManager:
         return {
             "nickname": nickname,
             "default_focus_minutes": focus_minutes,
+            "default_break_minutes": break_minutes,
             "default_penalty_seconds": penalty_seconds,
             "theme": theme,
             "completed_sessions": completed_sessions,
@@ -87,6 +94,10 @@ class SettingsManager:
         return self._data["default_focus_minutes"]
 
     @property
+    def default_break_minutes(self) -> int:
+        return self._data["default_break_minutes"]
+
+    @property
     def default_penalty_seconds(self) -> int:
         return self._data["default_penalty_seconds"]
 
@@ -103,6 +114,7 @@ class SettingsManager:
         *,
         nickname: str | None = None,
         default_focus_minutes: int | None = None,
+        default_break_minutes: int | None = None,
         default_penalty_seconds: int | None = None,
         theme: str | None = None,
     ) -> dict:
@@ -111,6 +123,8 @@ class SettingsManager:
             updated["nickname"] = nickname
         if default_focus_minutes is not None:
             updated["default_focus_minutes"] = default_focus_minutes
+        if default_break_minutes is not None:
+            updated["default_break_minutes"] = default_break_minutes
         if default_penalty_seconds is not None:
             updated["default_penalty_seconds"] = default_penalty_seconds
         if theme is not None:

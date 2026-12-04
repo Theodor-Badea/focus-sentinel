@@ -36,6 +36,12 @@ class SettingsModal(ModalScreen[dict | None]):
                     placeholder="25",
                     id="settings-focus-mins",
                 )
+                yield Label("Default Break Length (minutes):", classes="settings-label")
+                yield Input(
+                    value=str(self.settings.default_break_minutes),
+                    placeholder="5",
+                    id="settings-break-mins",
+                )
                 yield Label("Default Penalty (seconds):", classes="settings-label")
                 yield Input(
                     value=str(self.settings.default_penalty_seconds),
@@ -62,6 +68,7 @@ class SettingsModal(ModalScreen[dict | None]):
         error_label = self.query_one("#settings-error", Static)
         nickname = self.query_one("#settings-nickname", Input).value.strip()
         focus_raw = self.query_one("#settings-focus-mins", Input).value.strip()
+        break_raw = self.query_one("#settings-break-mins", Input).value.strip()
         penalty_raw = self.query_one("#settings-penalty-secs", Input).value.strip()
         light_mode = self.query_one("#settings-light-mode", Checkbox).value
 
@@ -78,6 +85,14 @@ class SettingsModal(ModalScreen[dict | None]):
             return
 
         try:
+            break_mins = int(break_raw)
+            if break_mins < 1:
+                raise ValueError
+        except ValueError:
+            error_label.update("[red]Break length must be a whole number >= 1.[/red]")
+            return
+
+        try:
             penalty_secs = int(penalty_raw)
             if penalty_secs < 0:
                 raise ValueError
@@ -89,6 +104,7 @@ class SettingsModal(ModalScreen[dict | None]):
             {
                 "nickname": nickname,
                 "default_focus_minutes": focus_mins,
+                "default_break_minutes": break_mins,
                 "default_penalty_seconds": penalty_secs,
                 "theme": "sentinel-light" if light_mode else "sentinel-dark",
             }

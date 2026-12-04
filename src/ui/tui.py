@@ -45,6 +45,7 @@ class FocusSentinelTUI(App):
         ("q", "quit", "Quit"),
         ("s", "start_timer", "Start/Resume"),
         ("p", "pause_timer", "Pause"),
+        ("b", "start_break", "Break"),
         ("x", "stop_timer", "Stop/Reset"),
         ("w", "open_shame_wall", "Wall of Shame"),
         ("t", "toggle_theme", "Light/Dark"),
@@ -209,7 +210,7 @@ class FocusSentinelTUI(App):
         label = "session" if count == 1 else "sessions"
         timer_card.border_subtitle = f"Finished: {count} {label}"
 
-        for cls in ("state-idle", "state-focus", "state-paused", "state-completed"):
+        for cls in ("state-idle", "state-focus", "state-paused", "state-completed", "state-break"):
             timer_card.remove_class(cls)
         timer_card.add_class(f"state-{state.lower()}")
 
@@ -278,6 +279,7 @@ class FocusSentinelTUI(App):
             asyncio.create_task(self.client.send_nickname_update())
         self.theme = self.settings.theme
 
+        self.client.timer.break_duration = self.settings.default_break_minutes * 60
         if self.client.timer.state in ("IDLE", "COMPLETED") and not self.client.room_code:
             self.client.sync_settings(
                 self.settings.default_focus_minutes,
@@ -293,6 +295,7 @@ class FocusSentinelTUI(App):
         self.log_event(
             f"[green]Saved defaults:[/] name=[bold]{self.settings.nickname}[/bold], "
             f"focus=[bold]{self.settings.default_focus_minutes}m[/bold], "
+            f"break=[bold]{self.settings.default_break_minutes}m[/bold], "
             f"penalty=[bold]{self.settings.default_penalty_seconds}s[/bold]"
         )
 
@@ -325,6 +328,19 @@ class FocusSentinelTUI(App):
             self.client.timer.pause()
         elif self.client.timer.state == "PAUSED":
             self.client.timer.resume(manual=True)
+        self.update_timer_ui()
+
+    async def action_start_break(self, break_minutes: int | None = None) -> None:
+        await self.monitor.stop()
+        if self.current_session_id is not None:
+            if self.client.timer.state != "COMPLETED":
+                self.db.stop_session(self.current_session_id)
+            self.current_session_id = None
+        if break_minutes is not None:
+            self.client.timer.break_duration = break_minutes * 60
+        else:
+            self.client.timer.break_duration = self.settings.default_break_minutes * 60
+        self.client.timer.start_break()
         self.update_timer_ui()
 
     async def action_stop_timer(self) -> None:
@@ -397,5 +413,6 @@ if __name__ == "__main__":
         settings.default_focus_minutes,
         settings.default_penalty_seconds,
     )
+    client.timer.break_duration = settings.default_break_minutes * 60
     app = FocusSentinelTUI(client, db, settings=settings)
     app.run()
