@@ -1,6 +1,6 @@
 from ultralytics import YOLO
 
-model = YOLO("yolo26n.pt")
+model = YOLO("yolo26s.pt")
 
 def detect_phone(frame, log_callback=None):
     if frame is None:
@@ -16,7 +16,7 @@ def detect_phone(frame, log_callback=None):
                 if log_callback:
                     log_callback(f"Detector.py: Confidence is: {box.conf.item() * 100:.2f}")
 
-            if box.cls == 67 and box.conf >= 0.5:
+            if box.cls == 67 and box.conf >= 0.35:
                 if log_callback:
                     log_callback("Detector.py: !!!!! Phone has been detected !!!!!")
                 return True
