@@ -57,12 +57,14 @@ class PomodoroTimer:
         self.last_check_time = time.time()
         self._log("Pomodoro: Break time has started!")
 
-    def pause(self):
+    def pause(self, manual: bool = True):
         if self.state == "FOCUS":
             self.update_time()
             self.state = "PAUSED"
-            self.manual_paused = True
+            self.manual_paused = manual
             self._log("Pomodoro: Timer paused.")
+        elif self.state == "PAUSED":
+            self.manual_paused = manual
 
     def stop(self):
         # Save elapsed time before resetting the timer
@@ -150,3 +152,41 @@ class PomodoroTimer:
         minutes = total_secs // 60
         seconds = total_secs % 60
         return f"{minutes:02d}:{seconds:02d}"
+
+    def sync_remaining(self, seconds: float):
+        if self.state == "IDLE" or self.state == "COMPLETED":
+            return
+
+        current_time = time.time()
+        if self.last_check_time > 0:
+            elapsed_seconds = max(0.0, current_time - self.last_check_time)
+            if self.state == "FOCUS":
+                self.total_focused_seconds = (
+                    self.total_focused_seconds + elapsed_seconds
+                )
+            elif self.state == "PAUSED":
+                self.total_wasted_seconds = self.total_wasted_seconds + elapsed_seconds
+
+        self.remaining_seconds = max(0.0, seconds)
+        self.last_check_time = current_time
+
+    def complete(self):
+        if self.state == "COMPLETED":
+            return
+
+        if (
+            self.state == "FOCUS" or self.state == "PAUSED"
+        ) and self.last_check_time > 0:
+            elapsed_seconds = max(0.0, time.time() - self.last_check_time)
+            if self.state == "FOCUS":
+                self.total_focused_seconds = (
+                    self.total_focused_seconds + elapsed_seconds
+                )
+            elif self.state == "PAUSED":
+                self.total_wasted_seconds = self.total_wasted_seconds + elapsed_seconds
+
+        self.remaining_seconds = 0
+        self.state = "COMPLETED"
+        self.manual_paused = False
+        self.last_check_time = 0
+        self._log("Pomodoro: Congrats! The session is over!")
