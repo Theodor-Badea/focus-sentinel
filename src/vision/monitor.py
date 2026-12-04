@@ -122,6 +122,7 @@ class ShameMonitor:
 
     async def _run_loop(self) -> None:
         camera_unavailable_logged = False
+        await asyncio.sleep(0.1)
         try:
             while self.client.timer.state in ("FOCUS", "PAUSED"):
                 if self.client.timer.state == "PAUSED" and getattr(

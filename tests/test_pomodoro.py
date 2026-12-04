@@ -125,6 +125,49 @@ def test_pomodoro_flow():
     )
     print("[PASS] 9. Mid-break sync and automatic reset to IDLE verified.")
 
+    print("\n--- Simulating manual vs room pause ---")
+    timer = PomodoroTimer(focus_minutes=1, penalty_seconds=10)
+    timer.start()
+    timer.pause(manual=False)
+    assert timer.state == "PAUSED", (
+        f"Assertion failed: state is {timer.state}, expected PAUSED"
+    )
+    assert timer.manual_paused is False, (
+        "Assertion failed: manual_paused should be False for room/shame pause"
+    )
+    timer.pause(manual=True)
+    assert timer.manual_paused is True, (
+        "Assertion failed: manual_paused should update to True on host manual pause"
+    )
+    print("[PASS] 10. Manual vs non-manual pause flags verified.")
+
+    print("\n--- Simulating server remaining time sync ---")
+    timer.resume(manual=True)
+    timer.sync_remaining(42.5)
+    assert timer.remaining_seconds == 42.5, (
+        f"Assertion failed: remaining_seconds is {timer.remaining_seconds}, expected 42.5"
+    )
+    timer.stop()
+    timer.sync_remaining(15.0)
+    assert timer.remaining_seconds == 60, (
+        "Assertion failed: sync_remaining should do nothing when IDLE"
+    )
+    print("[PASS] 11. Server remaining time sync verified.")
+
+    print("\n--- Simulating server-forced completion ---")
+    timer.start(remaining_seconds=30)
+    timer.complete()
+    assert timer.state == "COMPLETED", (
+        f"Assertion failed: state is {timer.state}, expected COMPLETED"
+    )
+    assert timer.remaining_seconds == 0, (
+        f"Assertion failed: remaining_seconds is {timer.remaining_seconds}, expected 0"
+    )
+    assert timer.manual_paused is False, (
+        "Assertion failed: manual_paused should be False when COMPLETED"
+    )
+    print("[PASS] 12. Server-forced completion verified.")
+
     print("\nAll unit tests passed successfully.")
 
 

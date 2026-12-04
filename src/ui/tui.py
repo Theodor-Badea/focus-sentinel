@@ -98,7 +98,7 @@ class FocusSentinelTUI(App):
                         yield Static(id="room-members")
                 with Vertical(id="feed-card") as feed_card:
                     feed_card.border_title = "Activity & Room Feed"
-                    yield RichLog(id="activity-log", markup=True, wrap=True)
+                    yield RichLog(id="activity-log", markup=True, wrap=True, min_width=1)
         yield Input(
             placeholder="Command (/help, /shame, /settings, /stats, /task, /done, /theme, /connect)...",
             id="command-input",
@@ -154,10 +154,11 @@ class FocusSentinelTUI(App):
         if self.client.room_code:
             members = self.client.members or [self.client.nickname]
             focus_mins = int(self.client.timer.focus_duration // 60)
+            break_mins = int(self.client.timer.break_duration // 60)
             penalty_secs = self.client.timer.penalty_seconds
             room_card.border_subtitle = f"Room {self.client.room_code} · {len(members)} online"
             status_widget.update(
-                f"Focus: [bold]{focus_mins}m[/bold]  |  Penalty: [bold]+{penalty_secs}s[/bold]"
+                f"Focus: [bold]{focus_mins}m[/bold]  |  Break: [bold]{break_mins}m[/bold]  |  Penalty: [bold]+{penalty_secs}s[/bold]"
             )
             lines = []
             for member in members:
@@ -181,7 +182,9 @@ class FocusSentinelTUI(App):
         if not self.is_mounted:
             return
         try:
-            self._main_screen().query_one("#activity-log", RichLog).write(message)
+            log = self._main_screen().query_one("#activity-log", RichLog)
+            log.write(message, scroll_end=True)
+            log.refresh()
         except NoMatches:
             return
 
@@ -234,8 +237,9 @@ class FocusSentinelTUI(App):
             self.client.timer.remaining_seconds = remaining_seconds
             self.client.timer.last_check_time = time.time()
 
-        self.monitor.start(self.current_session_id)
         self.update_timer_ui()
+        self.refresh()
+        self.call_after_refresh(self.monitor.start, self.current_session_id)
 
     async def _stop_local_session(self) -> None:
         await self.monitor.stop()
@@ -300,15 +304,30 @@ class FocusSentinelTUI(App):
         )
 
     def action_open_settings(self) -> None:
+        if self.screen is not self._main_screen():
+            return
         self.push_screen(SettingsModal(self.settings), self._apply_settings_result)
 
     def action_open_shame_wall(self) -> None:
+        if self.screen is not self._main_screen():
+            return
         self.push_screen(WallOfShameModal(self.db))
 
     def action_focus_input(self) -> None:
-        self.query_one("#command-input", Input).focus()
+        if self.screen is not self._main_screen():
+            return
+        self._main_screen().query_one("#command-input", Input).focus()
+
+    def on_key(self, event) -> None:
+        if self.screen is not self._main_screen():
+            return
+        if event.key == "escape" and isinstance(self.focused, Input):
+            self._main_screen().query_one("#task-list", ListView).focus()
+            event.stop()
 
     def action_start_timer(self) -> None:
+        if self.screen is not self._main_screen():
+            return
         if self.client.room_code and not getattr(self.client, "is_host", False):
             self.log_event(
                 "[yellow]Only the room host can start the shared room timer.[/yellow]"
@@ -397,10 +416,14 @@ class FocusSentinelTUI(App):
         self.log_event(f"[green]Marked task as {status}:[/] {item.task_text}")
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
+        if self.screen is not self._main_screen():
+            return
         if isinstance(event.item, TaskListItem):
             self.toggle_task_item(event.item)
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id != "command-input" or self.screen is not self._main_screen():
+            return
         event.input.clear()
         await self.command_handler.execute(event.value)
 
