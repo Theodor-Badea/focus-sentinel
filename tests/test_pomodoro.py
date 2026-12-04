@@ -85,6 +85,46 @@ def test_pomodoro_flow():
         f"[PASS] 7. Mid-session sync verified. Current time: {timer.get_time_string()}"
     )
 
+    print("\n--- Simulating break session ---")
+    timer = PomodoroTimer(focus_minutes=1, penalty_seconds=10, break_minutes=2)
+    timer.start_break()
+    assert timer.state == "BREAK", (
+        f"Assertion failed: state is {timer.state}, expected BREAK"
+    )
+    assert timer.remaining_seconds == 120, (
+        f"Assertion failed: remaining_seconds is {timer.remaining_seconds}, expected 120"
+    )
+    assert timer.get_time_string() == "02:00", (
+        f"Assertion failed: time is {timer.get_time_string()}, expected 02:00"
+    )
+
+    # Distractions should be ignored during a break
+    timer.pause_for_distraction(
+        wall_path="fake/wall.png", screen_path="fake/screen.png"
+    )
+    assert timer.state == "BREAK", (
+        f"Assertion failed: state changed to {timer.state} during break"
+    )
+    assert len(timer.distractions) == 0, (
+        "Assertion failed: distraction should not be recorded during break"
+    )
+    print("[PASS] 8. Break start and distraction immunity verified.")
+
+    print("\n--- Simulating mid-break sync and completion ---")
+    timer.start_break(remaining_seconds=1)
+    assert timer.remaining_seconds == 1, (
+        f"Assertion failed: remaining_seconds is {timer.remaining_seconds}, expected 1"
+    )
+    time.sleep(1.1)
+    timer.update_time()
+    assert timer.state == "IDLE", (
+        f"Assertion failed: state is {timer.state}, expected IDLE after break ends"
+    )
+    assert timer.remaining_seconds == 60, (
+        f"Assertion failed: remaining_seconds is {timer.remaining_seconds}, expected 60"
+    )
+    print("[PASS] 9. Mid-break sync and automatic reset to IDLE verified.")
+
     print("\nAll unit tests passed successfully.")
 
 
