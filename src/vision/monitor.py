@@ -137,7 +137,7 @@ class ShameMonitor:
                             "[yellow]Camera stream unavailable (waiting in background)...[/yellow]"
                         )
                         camera_unavailable_logged = True
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(3)
                     continue
 
                 if camera_unavailable_logged:
@@ -172,7 +172,7 @@ class ShameMonitor:
                 else:
                     self.client.timer.resume()
 
-                await asyncio.sleep(5)
+                await asyncio.sleep(3)
 
             if self.client.timer.state == "COMPLETED" and self.session_id is not None:
                 self.db.complete_session(self.session_id)
