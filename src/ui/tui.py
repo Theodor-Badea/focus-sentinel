@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import time
 from pathlib import Path
 from typing import ClassVar
 
@@ -414,6 +415,9 @@ class FocusSentinelTUI(App):
         self.current_session_id = None
         self.client.log_callback = self.log_event
         self.client.state_callback = self.refresh_room_panel
+        self.client.on_remote_start = self._handle_remote_start
+        self.client.on_remote_stop = self._handle_remote_stop
+        self.client.on_room_sync = self._handle_room_sync
         self.client.timer.log_callback = self.log_event
         self.monitor = ShameMonitor(client, db, log_callback=self.log_event)
 
@@ -469,7 +473,8 @@ class FocusSentinelTUI(App):
     def _update_subtitle(self) -> None:
         mode = "Light" if self.theme == "sentinel-light" else "Dark"
         if self.client.room_code:
-            self.sub_title = f"{self.client.nickname} · Room {self.client.room_code} · {mode}"
+            role = "Host" if getattr(self.client, "is_host", False) else "Peer"
+            self.sub_title = f"{self.client.nickname} · Room {self.client.room_code} ({role}) · {mode}"
         elif self.client.websocket:
             self.sub_title = f"{self.client.nickname} · Connected · {mode}"
         else:
@@ -554,6 +559,50 @@ class FocusSentinelTUI(App):
 
         self._update_subtitle()
 
+    def _start_local_session(self, remaining_seconds: int | None = None) -> None:
+        if remaining_seconds is not None:
+            planned_mins = max(1, (remaining_seconds + 59) // 60)
+        else:
+            planned_mins = max(1, int(self.client.timer.focus_duration // 60))
+
+        self.current_session_id = self.db.save_new_session(
+            self.client.nickname, planned_mins
+        )
+        self.log_event(
+            f"[green]Database session #{self.current_session_id} started ({planned_mins}m).[/green]"
+        )
+
+        self.client.timer.start()
+        if remaining_seconds is not None:
+            self.client.timer.remaining_seconds = remaining_seconds
+            self.client.timer.last_check_time = time.time()
+
+        self.monitor.start(self.current_session_id)
+        self.update_timer_ui()
+
+    async def _stop_local_session(self) -> None:
+        await self.monitor.stop()
+        if self.current_session_id is not None:
+            if self.client.timer.state != "COMPLETED":
+                self.db.stop_session(self.current_session_id)
+            self.current_session_id = None
+        self.client.timer.stop()
+        self.update_timer_ui()
+
+    def _handle_remote_start(self) -> None:
+        if self.client.timer.state != "FOCUS":
+            self._start_local_session()
+
+    def _handle_remote_stop(self) -> None:
+        asyncio.create_task(self._stop_local_session())
+
+    def _handle_room_sync(self, timer_running: bool, remaining_seconds: int) -> None:
+        if timer_running and remaining_seconds > 0 and self.client.timer.state != "FOCUS":
+            self.log_event(
+                f"[cyan]Room session already active — syncing to {remaining_seconds // 60:02d}:{remaining_seconds % 60:02d}.[/cyan]"
+            )
+            self._start_local_session(remaining_seconds=remaining_seconds)
+
     def action_toggle_theme(self) -> None:
         new_theme = (
             "sentinel-light" if self.theme == "sentinel-dark" else "sentinel-dark"
@@ -601,19 +650,18 @@ class FocusSentinelTUI(App):
         self.query_one("#command-input", Input).focus()
 
     def action_start_timer(self) -> None:
+        if self.client.room_code and not getattr(self.client, "is_host", False):
+            self.log_event(
+                "[yellow]Only the room host can start the shared room timer.[/yellow]"
+            )
+            return
+
         if self.client.timer.state == "PAUSED":
             self.client.timer.resume(manual=True)
         elif self.client.timer.state != "FOCUS":
-            planned_mins = int(self.client.timer.focus_duration // 60)
-            self.current_session_id = self.db.save_new_session(
-                self.client.nickname, planned_mins
-            )
-            self.log_event(
-                f"[green]Database session #{self.current_session_id} started ({planned_mins}m).[/green]"
-            )
-
-            self.client.timer.start()
-            self.monitor.start(self.current_session_id)
+            self._start_local_session()
+            if self.client.room_code and getattr(self.client, "is_host", False):
+                asyncio.create_task(self.client.send_start_timer())
         self.update_timer_ui()
 
     def action_pause_timer(self) -> None:
@@ -624,13 +672,15 @@ class FocusSentinelTUI(App):
         self.update_timer_ui()
 
     async def action_stop_timer(self) -> None:
-        await self.monitor.stop()
-        if self.current_session_id is not None:
-            if self.client.timer.state != "COMPLETED":
-                self.db.stop_session(self.current_session_id)
-            self.current_session_id = None
-        self.client.timer.stop()
-        self.update_timer_ui()
+        if self.client.room_code and not getattr(self.client, "is_host", False):
+            self.log_event(
+                "[yellow]Only the room host can stop the shared room timer.[/yellow]"
+            )
+            return
+
+        await self._stop_local_session()
+        if self.client.room_code and getattr(self.client, "is_host", False):
+            await self.client.send_stop_timer()
 
     def _find_task_by_name(self, query: str) -> TaskListItem | None:
         needle = query.strip().lower()
@@ -707,7 +757,9 @@ class FocusSentinelTUI(App):
             self.log_event("  [green]/connect \\[uri][/]       - Connect to relay server (default ws://localhost:8765)")
             self.log_event("  [green]/disconnect[/]          - Disconnect from relay server")
             self.log_event("  [green]/create <mins> <sec>[/] - Create a multiplayer study room")
+            # TODO - add room password option
             self.log_event("  [green]/join <code>[/]         - Join an existing 4-character room")
+            # TODO - add break duration option
             self.log_event("  [green]/help[/]                - Show this help menu")
             self.log_event("  [green]/quit[/]                - Exit application")
 
@@ -806,12 +858,9 @@ class FocusSentinelTUI(App):
                 self.log_event(f"[green]Cleared {len(done_items)} completed task(s).[/green]")
 
         elif command == "/stats":
-            show_all = args.strip().lower() == "all"
-            target_nick = None if show_all else self.client.nickname
-            title = "All Users" if show_all else self.client.nickname
-            report = self.analytics.get_summary_report(target_nick)
+            report = self.analytics.get_summary_report(self.client.nickname)
             self.log_event(
-                f"[bold cyan]--- Focus Analytics ({title}) ---[/]"
+                f"[bold cyan]--- Focus Analytics ({self.client.nickname}) ---[/]"
             )
             self.log_event(
                 f"  Sessions: [bold]{report['completed_sessions']}/{report['total_sessions']}[/] completed "
@@ -829,11 +878,16 @@ class FocusSentinelTUI(App):
             )
             self.log_event(f"  Focus Score: [bold green]{report['focus_score']}%[/]")
 
+        elif command == "/shame":
+            self.action_open_shame_wall()
+
         elif command == "/name":
             if args:
                 name = args.strip()
-                await self.client.change_nickname(name)
+                self.client.set_local_nickname(name)
                 self.settings.update(nickname=name)
+                if self.client.websocket:
+                    await self.client.send_nickname_update()
                 self.refresh_room_panel()
                 self.log_event(f"[green]Nickname changed to {name}[/green]")
             else:
@@ -841,9 +895,6 @@ class FocusSentinelTUI(App):
 
         elif command == "/settings":
             self.action_open_settings()
-
-        elif command in ("/shame", "/wall"):
-            self.action_open_shame_wall()
 
         elif command == "/theme":
             choice = args.strip().lower()
@@ -860,7 +911,7 @@ class FocusSentinelTUI(App):
                 self._update_subtitle()
                 self.log_event("[cyan]Switched to Dark mode.[/cyan]")
             else:
-                self.log_event("[red]Usage: /theme \\[light|dark][/red]")
+                self.log_event("[red]Usage: /theme [light|dark][/red]")
 
         elif command == "/connect":
             uri = args.strip() or "ws://localhost:8765"
@@ -873,20 +924,18 @@ class FocusSentinelTUI(App):
             self.refresh_room_panel()
 
         elif command == "/disconnect":
-            if self.client.websocket:
-                await self.client.disconnect()
-                self.refresh_room_panel()
-                self.log_event("[yellow]Disconnected from relay server.[/yellow]")
-            else:
-                self.log_event("[yellow]Already offline.[/yellow]")
+            await self.client.disconnect()
+            self.refresh_room_panel()
+            self.log_event("[yellow]Disconnected from relay server.[/yellow]")
 
         elif command == "/create":
             durations = args.split()
             try:
                 focus_m = int(durations[0]) if durations else self.settings.default_focus_minutes
                 penalty_s = int(durations[1]) if len(durations) > 1 else self.settings.default_penalty_seconds
+                # TODO - add break settings
             except ValueError:
-                self.log_event("[red]Usage: /create \\[focus_minutes] \\[penalty_seconds][/red]")
+                self.log_event("[red]Usage: /create [focus_minutes] [penalty_seconds][/red]")
                 return
 
             await self.client.create_room(focus_m, penalty_s)
@@ -901,12 +950,11 @@ class FocusSentinelTUI(App):
 
         elif command == "/quit":
             await self.monitor.stop()
-            await self.client.disconnect()
-            if self.current_session_id:
-                if self.client.timer.state == "COMPLETED":
-                    self.db.complete_session(self.current_session_id)
-                else:
+            if self.current_session_id is not None:
+                if self.client.timer.state != "COMPLETED":
                     self.db.stop_session(self.current_session_id)
+                else:
+                    self.db.complete_session(self.current_session_id)
             self.exit()
 
         else:

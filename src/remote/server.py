@@ -3,6 +3,7 @@ import json
 import os
 import re
 import secrets
+import time
 
 import websockets
 
@@ -16,12 +17,28 @@ class RelayServer:
     def generate_room_code(self) -> str:
         return secrets.token_hex(2).upper()
 
+    def _get_remaining_seconds(self, room: dict) -> int:
+        """Computes remaining focus seconds for a room based on stored state."""
+        total_seconds = room["settings"]["focus_minutes"] * 60
+        timer_state = room.get("timer", {"status": "IDLE", "started_at": None})
+
+        if timer_state["status"] != "RUNNING" or timer_state["started_at"] is None:
+            return total_seconds
+
+        elapsed = int(time.time() - timer_state["started_at"])
+        remaining = max(0, total_seconds - elapsed)
+        if remaining == 0:
+            timer_state["status"] = "IDLE"
+            timer_state["started_at"] = None
+
+        return remaining
+
     async def broadcast(self, room_code: str, message: dict, exclude_ws=None):
         if room_code not in self.rooms:
             return
 
         payload = json.dumps(message)
-        for ws in self.rooms[room_code]["clients"]:
+        for ws in list(self.rooms[room_code]["clients"]):
             if ws != exclude_ws:
                 await ws.send(payload)
 
@@ -46,9 +63,14 @@ class RelayServer:
                     current_room = self.generate_room_code()
 
                     self.rooms[current_room] = {
+                        "host_ws": websocket,
                         "settings": {
                             "focus_minutes": focus_mins,
                             "penalty_seconds": penalty_secs,
+                        },
+                        "timer": {
+                            "status": "IDLE",
+                            "started_at": None,
                         },
                         "clients": {websocket: nickname},
                     }
@@ -56,6 +78,7 @@ class RelayServer:
                     response = {
                         "code": "ROOM_CREATED",
                         "room_code": current_room,
+                        "is_host": True,
                         "members": [nickname],
                     }
                     await websocket.send(json.dumps(response))
@@ -68,18 +91,25 @@ class RelayServer:
                     if current_room not in self.rooms:
                         error_msg = {"code": "ROOM_NOT_FOUND"}
                         await websocket.send(json.dumps(error_msg))
+                        current_room = None
                         continue
 
-                    self.rooms[current_room]["clients"][websocket] = nickname
+                    room = self.rooms[current_room]
+                    room["clients"][websocket] = nickname
+
+                    remaining_seconds = self._get_remaining_seconds(room)
+                    is_running = room["timer"]["status"] == "RUNNING"
 
                     settings_payload = {
                         "code": "SYNC_POMODORO",
-                        "focus_minutes": self.rooms[current_room]["settings"]["focus_minutes"],
-                        "penalty_seconds": self.rooms[current_room]["settings"]["penalty_seconds"],
+                        "focus_minutes": room["settings"]["focus_minutes"],
+                        "penalty_seconds": room["settings"]["penalty_seconds"],
+                        "timer_running": is_running,
+                        "remaining_seconds": remaining_seconds,
                     }
                     await websocket.send(json.dumps(settings_payload))
 
-                    room_members = list(self.rooms[current_room]["clients"].values())
+                    room_members = list(room["clients"].values())
 
                     room_update_payload = {
                         "code": "ROOM_UPDATE",
@@ -89,8 +119,60 @@ class RelayServer:
                     print(f"{nickname} joined room {current_room}")
                     print(f"Updated list of room members: {room_members}")
 
+                    # TODO - add a room password
+
+                elif action == "START_TIMER":
+                    if current_room and current_room in self.rooms:
+                        room = self.rooms[current_room]
+                        if websocket != room.get("host_ws"):
+                            await websocket.send(
+                                json.dumps(
+                                    {
+                                        "code": "ERROR",
+                                        "message": "Only the room host can start the timer.",
+                                    }
+                                )
+                            )
+                            continue
+
+                        room["timer"]["status"] = "RUNNING"
+                        room["timer"]["started_at"] = time.time()
+
+                        start_payload = {
+                            "code": "START_TIMER",
+                            "by": nickname,
+                            "focus_minutes": room["settings"]["focus_minutes"],
+                            "remaining_seconds": room["settings"]["focus_minutes"] * 60,
+                        }
+                        await self.broadcast(current_room, start_payload, exclude_ws=websocket)
+                        print(f"Timer started in room {current_room} by host {nickname}")
+
+                elif action == "STOP_TIMER":
+                    if current_room and current_room in self.rooms:
+                        room = self.rooms[current_room]
+                        if websocket != room.get("host_ws"):
+                            await websocket.send(
+                                json.dumps(
+                                    {
+                                        "code": "ERROR",
+                                        "message": "Only the room host can stop the timer.",
+                                    }
+                                )
+                            )
+                            continue
+
+                        room["timer"]["status"] = "IDLE"
+                        room["timer"]["started_at"] = None
+
+                        stop_payload = {
+                            "code": "STOP_TIMER",
+                            "by": nickname,
+                        }
+                        await self.broadcast(current_room, stop_payload, exclude_ws=websocket)
+                        print(f"Timer stopped in room {current_room} by host {nickname}")
+
                 elif action == "SHAME_DETECTED":
-                    if current_room:
+                    if current_room and current_room in self.rooms:
                         shame_payload = {
                             "code": "SHAME_DETECTED",
                             "responsible": nickname,
@@ -120,11 +202,12 @@ class RelayServer:
             pass
         finally:
             if current_room and current_room in self.rooms:
-                if websocket in self.rooms[current_room]["clients"]:
-                    leaving_nickname = self.rooms[current_room]["clients"][websocket]
-                    del self.rooms[current_room]["clients"][websocket]
+                room = self.rooms[current_room]
+                if websocket in room["clients"]:
+                    leaving_nickname = room["clients"][websocket]
+                    del room["clients"][websocket]
 
-                    remaining_members = list(self.rooms[current_room]["clients"].values())
+                    remaining_members = list(room["clients"].values())
                     left_payload = {
                         "code": "SOMEONE_LEFT",
                         "nickname": leaving_nickname,
@@ -133,7 +216,7 @@ class RelayServer:
                     await self.broadcast(current_room, left_payload)
                     print(f"{leaving_nickname} left room {current_room}")
 
-                if not self.rooms[current_room]["clients"]:
+                if not room["clients"]:
                     del self.rooms[current_room]
                     print(f"Room {current_room} closed (empty).")
 
@@ -151,7 +234,8 @@ class RelayServer:
             async for line in process.stderr:
                 line_str = line.decode().strip()
 
-                match = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare.com", line_str)
+                # Extract the URL
+                match = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line_str)
                 if match:
                     https_url = match.group(0)
                     wss_url = https_url.replace("https://", "wss://")
