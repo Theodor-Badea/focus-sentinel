@@ -17,35 +17,132 @@ class RelayServer:
     def generate_room_code(self) -> str:
         return secrets.token_hex(2).upper()
 
-    def _get_remaining_seconds(self, room: dict) -> int:
-        """Computes remaining focus seconds for a room based on stored state."""
-        total_seconds = room["settings"]["focus_minutes"] * 60
-        timer_state = room.get("timer", {"status": "IDLE", "started_at": None})
+    def _new_timer(self) -> dict:
+        return {
+            "status": "IDLE",
+            "ends_at": None,
+            "remaining": None,
+            "manual_paused": False,
+            "distracted": set(),
+        }
 
-        if timer_state["status"] != "RUNNING" or timer_state["started_at"] is None:
-            return total_seconds
+    def _reset_timer(self, timer: dict, status: str, duration: float | None = None):
+        timer["status"] = status
+        timer["remaining"] = None
+        timer["manual_paused"] = False
+        timer["distracted"] = set()
+        if duration is None:
+            timer["ends_at"] = None
+        else:
+            timer["ends_at"] = time.time() + duration
 
-        elapsed = int(time.time() - timer_state["started_at"])
-        remaining = max(0, total_seconds - elapsed)
-        if remaining == 0:
-            timer_state["status"] = "IDLE"
-            timer_state["started_at"] = None
+    def _advance_timer(self, room: dict):
+        """Moves the room to the next state once the end time passed. Returns the event name or None."""
+        timer = room["timer"]
+        if timer["ends_at"] is None or time.time() < timer["ends_at"]:
+            return None
 
-        return remaining
+        if timer["status"] == "FOCUS":
+            self._reset_timer(timer, "COMPLETED")
+            return "completed"
+        if timer["status"] == "BREAK":
+            self._reset_timer(timer, "IDLE")
+            return "break_over"
+        return None
+
+    def _remaining_seconds(self, room: dict) -> float:
+        timer = room["timer"]
+        if timer["status"] == "PAUSED":
+            return timer["remaining"]
+        if timer["status"] in ("FOCUS", "BREAK"):
+            return max(0.0, timer["ends_at"] - time.time())
+        if timer["status"] == "COMPLETED":
+            return 0.0
+        return room["settings"]["focus_minutes"] * 60
+
+    def _timer_snapshot(self, room: dict) -> dict:
+        timer = room["timer"]
+        waiting_for = [
+            room["clients"][ws] for ws in timer["distracted"] if ws in room["clients"]
+        ]
+        return {
+            "status": timer["status"],
+            "remaining_seconds": round(self._remaining_seconds(room), 3),
+            "manual_paused": timer["manual_paused"],
+            "waiting_for": waiting_for,
+            "focus_minutes": room["settings"]["focus_minutes"],
+            "break_minutes": room["settings"].get("break_minutes", 5),
+            "penalty_seconds": room["settings"]["penalty_seconds"],
+        }
+
+    def _pause_timer(self, room: dict) -> bool:
+        timer = room["timer"]
+        if timer["status"] != "FOCUS":
+            return False
+        timer["remaining"] = self._remaining_seconds(room)
+        timer["ends_at"] = None
+        timer["status"] = "PAUSED"
+        return True
+
+    def _try_resume(self, room: dict) -> bool:
+        """Resumes only if the host didn't pause it and nobody is still on their phone."""
+        timer = room["timer"]
+        if timer["status"] != "PAUSED" or timer["manual_paused"] or timer["distracted"]:
+            return False
+        timer["ends_at"] = time.time() + timer["remaining"]
+        timer["remaining"] = None
+        timer["status"] = "FOCUS"
+        return True
+
+    async def broadcast_timer(self, room_code: str, event: str, by: str | None = None):
+        """Sends the room timer to everyone, host included."""
+        if room_code not in self.rooms:
+            return
+
+        timer_payload = {"code": "TIMER_STATE", "event": event, "by": by}
+        timer_payload.update(self._timer_snapshot(self.rooms[room_code]))
+        await self.broadcast(room_code, timer_payload)
+
+    async def _require_host(self, websocket, room: dict, what: str) -> bool:
+        if websocket == room.get("host_ws"):
+            return True
+
+        await websocket.send(
+            json.dumps(
+                {
+                    "code": "ERROR",
+                    "message": f"Only the room host can {what}.",
+                }
+            )
+        )
+        return False
+
+    async def _sync_loop(self):
+        """Checks the rooms every second, announces finished phases and re-syncs every 5s."""
+        ticks = 0
+        while True:
+            await asyncio.sleep(1)
+            ticks += 1
+            for room_code, room in list(self.rooms.items()):
+                event = self._advance_timer(room)
+                if event is None:
+                    if ticks % 5 != 0 or room["timer"]["status"] not in ("FOCUS", "PAUSED", "BREAK"):
+                        continue
+                    event = "sync"
+
+                try:
+                    await self.broadcast_timer(room_code, event)
+                except websockets.exceptions.ConnectionClosed:
+                    pass
 
     async def broadcast(self, room_code: str, message: dict, exclude_ws=None):
         if room_code not in self.rooms:
             return
 
         payload = json.dumps(message)
-        targets = [
-            ws for ws in list(self.rooms[room_code]["clients"]) if ws != exclude_ws
-        ]
-        if targets:
-            await asyncio.gather(
-                *(asyncio.wait_for(ws.send(payload), timeout=2.0) for ws in targets),
-                return_exceptions=True,
-            )
+        for ws in list(self.rooms[room_code]["clients"]):
+            if ws != exclude_ws:
+                await ws.send(payload)
 
     async def handle_client(self, websocket):
         current_room = None
@@ -75,10 +172,7 @@ class RelayServer:
                             "break_minutes": break_mins,
                             "penalty_seconds": penalty_secs,
                         },
-                        "timer": {
-                            "status": "IDLE",
-                            "started_at": None,
-                        },
+                        "timer": self._new_timer(),
                         "clients": {websocket: nickname},
                     }
 
@@ -87,6 +181,7 @@ class RelayServer:
                         "room_code": current_room,
                         "is_host": True,
                         "members": [nickname],
+                        "timer": self._timer_snapshot(self.rooms[current_room]),
                     }
                     await websocket.send(json.dumps(response))
                     print(
@@ -107,17 +202,14 @@ class RelayServer:
                     room = self.rooms[current_room]
                     room["clients"][websocket] = nickname
 
-                    remaining_seconds = self._get_remaining_seconds(room)
-                    is_running = room["timer"]["status"] == "RUNNING"
+                    self._advance_timer(room)
+                    snapshot = self._timer_snapshot(room)
 
                     settings_payload = {
                         "code": "SYNC_POMODORO",
-                        "focus_minutes": room["settings"]["focus_minutes"],
-                        "break_minutes": room["settings"].get("break_minutes", 5),
-                        "penalty_seconds": room["settings"]["penalty_seconds"],
-                        "timer_running": is_running,
-                        "remaining_seconds": remaining_seconds,
+                        "timer_running": snapshot["status"] in ("FOCUS", "PAUSED"),
                     }
+                    settings_payload.update(snapshot)
                     await websocket.send(json.dumps(settings_payload))
 
                     room_members = list(room["clients"].values())
@@ -135,62 +227,116 @@ class RelayServer:
                 elif action == "START_TIMER":
                     if current_room and current_room in self.rooms:
                         room = self.rooms[current_room]
-                        if websocket != room.get("host_ws"):
-                            await websocket.send(
-                                json.dumps(
-                                    {
-                                        "code": "ERROR",
-                                        "message": "Only the room host can start the timer.",
-                                    }
-                                )
-                            )
+                        if not await self._require_host(websocket, room, "start the timer"):
                             continue
 
-                        room["timer"]["status"] = "RUNNING"
-                        room["timer"]["started_at"] = time.time()
-
-                        start_payload = {
-                            "code": "START_TIMER",
-                            "by": nickname,
-                            "focus_minutes": room["settings"]["focus_minutes"],
-                            "break_minutes": room["settings"].get("break_minutes", 5),
-                            "remaining_seconds": room["settings"]["focus_minutes"] * 60,
-                        }
-                        await self.broadcast(current_room, start_payload, exclude_ws=websocket)
+                        self._reset_timer(
+                            room["timer"], "FOCUS", room["settings"]["focus_minutes"] * 60
+                        )
+                        await self.broadcast_timer(current_room, "start", nickname)
                         print(f"Timer started in room {current_room} by host {nickname}")
 
                 elif action == "STOP_TIMER":
                     if current_room and current_room in self.rooms:
                         room = self.rooms[current_room]
-                        if websocket != room.get("host_ws"):
+                        if not await self._require_host(websocket, room, "stop the timer"):
+                            continue
+
+                        self._reset_timer(room["timer"], "IDLE")
+                        await self.broadcast_timer(current_room, "stop", nickname)
+                        print(f"Timer stopped in room {current_room} by host {nickname}")
+
+                elif action == "START_BREAK":
+                    if current_room and current_room in self.rooms:
+                        room = self.rooms[current_room]
+                        if not await self._require_host(websocket, room, "start a break"):
+                            continue
+
+                        break_mins = room["settings"].get("break_minutes", 5)
+                        self._reset_timer(room["timer"], "BREAK", break_mins * 60)
+                        await self.broadcast_timer(current_room, "break", nickname)
+                        print(f"Break ({break_mins}m) started in room {current_room} by host {nickname}")
+
+                elif action == "PAUSE_TIMER":
+                    if current_room and current_room in self.rooms:
+                        room = self.rooms[current_room]
+                        if not await self._require_host(websocket, room, "pause the timer"):
+                            continue
+
+                        self._advance_timer(room)
+                        if room["timer"]["status"] not in ("FOCUS", "PAUSED"):
                             await websocket.send(
                                 json.dumps(
                                     {
                                         "code": "ERROR",
-                                        "message": "Only the room host can stop the timer.",
+                                        "message": "The room timer is not running.",
                                     }
                                 )
                             )
                             continue
 
-                        room["timer"]["status"] = "IDLE"
-                        room["timer"]["started_at"] = None
+                        room["timer"]["manual_paused"] = True
+                        self._pause_timer(room)
+                        await self.broadcast_timer(current_room, "pause", nickname)
+                        print(f"Timer paused in room {current_room} by host {nickname}")
 
-                        stop_payload = {
-                            "code": "STOP_TIMER",
-                            "by": nickname,
-                        }
-                        await self.broadcast(current_room, stop_payload, exclude_ws=websocket)
-                        print(f"Timer stopped in room {current_room} by host {nickname}")
+                elif action == "RESUME_TIMER":
+                    if current_room and current_room in self.rooms:
+                        room = self.rooms[current_room]
+                        if not await self._require_host(websocket, room, "resume the timer"):
+                            continue
+
+                        if room["timer"]["status"] != "PAUSED":
+                            await websocket.send(
+                                json.dumps(
+                                    {
+                                        "code": "ERROR",
+                                        "message": "The room timer is not paused.",
+                                    }
+                                )
+                            )
+                            continue
+
+                        room["timer"]["manual_paused"] = False
+                        self._try_resume(room)
+                        await self.broadcast_timer(current_room, "resume", nickname)
+                        print(f"Timer resumed in room {current_room} by host {nickname}")
 
                 elif action == "SHAME_DETECTED":
                     if current_room and current_room in self.rooms:
+                        room = self.rooms[current_room]
                         shame_payload = {
                             "code": "SHAME_DETECTED",
                             "responsible": nickname,
                         }
-                        await self.broadcast(current_room, shame_payload)
+                        # the sender already paused locally, so only tell the others
+                        await self.broadcast(current_room, shame_payload, exclude_ws=websocket)
                         print(f"Shame broadcasted for {nickname} in room {current_room}")
+
+                        self._advance_timer(room)
+                        timer = room["timer"]
+                        if timer["status"] == "FOCUS":
+                            self._pause_timer(room)
+                            focus_secs = room["settings"]["focus_minutes"] * 60
+                            timer["remaining"] = min(
+                                timer["remaining"] + room["settings"]["penalty_seconds"],
+                                focus_secs,
+                            )
+                            timer["distracted"].add(websocket)
+                            await self.broadcast_timer(current_room, "shame", nickname)
+                        elif timer["status"] == "PAUSED":
+                            timer["distracted"].add(websocket)
+                            await self.broadcast_timer(current_room, "shame_waiting", nickname)
+
+                elif action == "SHAME_CLEARED":
+                    if current_room and current_room in self.rooms:
+                        room = self.rooms[current_room]
+                        timer = room["timer"]
+                        if websocket in timer["distracted"]:
+                            timer["distracted"].discard(websocket)
+                            self._try_resume(room)
+                            await self.broadcast_timer(current_room, "shame_cleared", nickname)
+                            print(f"{nickname} put the phone down in room {current_room}")
 
                 elif action == "CHANGE_NAME":
                     new_name = str(data.get("nickname", "")).strip()
@@ -228,6 +374,12 @@ class RelayServer:
                     await self.broadcast(current_room, left_payload)
                     print(f"{leaving_nickname} left room {current_room}")
 
+                    # don't let someone who left keep the room paused forever
+                    if websocket in room["timer"]["distracted"]:
+                        room["timer"]["distracted"].discard(websocket)
+                        self._try_resume(room)
+                        await self.broadcast_timer(current_room, "shame_cleared", leaving_nickname)
+
                 if not room["clients"]:
                     del self.rooms[current_room]
                     print(f"Room {current_room} closed (empty).")
@@ -264,6 +416,7 @@ class RelayServer:
         print(f"Relay server active on ws://{self.host}:{self.port}")
 
         asyncio.create_task(self.start_cloudflare_tunnel())
+        asyncio.create_task(self._sync_loop())
 
         await asyncio.Future()
 

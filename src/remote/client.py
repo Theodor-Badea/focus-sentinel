@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import json
 
 import websockets
@@ -16,9 +17,8 @@ class StudyRoomClient:
         self.timer = PomodoroTimer(focus_minutes=25, penalty_seconds=30, break_minutes=5)
         self.log_callback = print
         self.state_callback = None
-        self.on_remote_start = None
-        self.on_remote_stop = None
-        self.on_room_sync = None
+        # called as on_timer_state(status, remaining_seconds, manual_paused, event), can be async
+        self.on_timer_state = None
 
     def _notify_state(self):
         if self.state_callback:
@@ -48,7 +48,8 @@ class StudyRoomClient:
         try:
             async for raw_message in self.websocket:
                 data = json.loads(raw_message)
-                self.handle_server_message(data)
+                # awaited so timer changes are applied in the order they arrive
+                await self.handle_server_message(data)
         except websockets.exceptions.ConnectionClosed:
             self.websocket = None
             self.room_code = None
@@ -125,25 +126,93 @@ class StudyRoomClient:
         await self.websocket.send(json.dumps(payload))
         self.log(f"[green]Joining room {self.room_code}...[/green]")
 
-    async def send_start_timer(self):
+    async def _send_room_action(self, action: str):
         if not self.websocket or not self.room_code:
             return
         payload = {
-            "action": "START_TIMER",
+            "action": action,
             "room_code": self.room_code,
             "nickname": self.nickname,
         }
         await self.websocket.send(json.dumps(payload))
 
+    async def send_start_timer(self):
+        await self._send_room_action("START_TIMER")
+
     async def send_stop_timer(self):
-        if not self.websocket or not self.room_code:
+        await self._send_room_action("STOP_TIMER")
+
+    async def send_start_break(self):
+        await self._send_room_action("START_BREAK")
+
+    async def send_pause_timer(self):
+        await self._send_room_action("PAUSE_TIMER")
+
+    async def send_resume_timer(self):
+        await self._send_room_action("RESUME_TIMER")
+
+    async def send_shame_detected(self):
+        await self._send_room_action("SHAME_DETECTED")
+
+    async def send_shame_cleared(self):
+        await self._send_room_action("SHAME_CLEARED")
+
+    async def _apply_timer_state(self, data: dict, event: str):
+        """Passes the room timer from the server to the UI."""
+        if not self.on_timer_state:
             return
-        payload = {
-            "action": "STOP_TIMER",
-            "room_code": self.room_code,
-            "nickname": self.nickname,
-        }
-        await self.websocket.send(json.dumps(payload))
+        result = self.on_timer_state(
+            data.get("status", "IDLE"),
+            data.get("remaining_seconds", self.timer.focus_duration),
+            data.get("manual_paused", False),
+            event,
+        )
+        if inspect.isawaitable(result):
+            await result
+
+    def _log_timer_event(self, data: dict, event: str):
+        by = data.get("by") or "Someone"
+        status = data.get("status")
+        waiting_for = data.get("waiting_for", [])
+
+        if event == "start":
+            self.log_callback(f"[green]Room timer started by {by}![/green]")
+        elif event == "stop":
+            self.log_callback(f"[yellow]Room timer stopped by {by}.[/yellow]")
+        elif event == "break":
+            self.log_callback(
+                f"[cyan]Room break started by {by} ({data.get('break_minutes', 5)}m).[/cyan]"
+            )
+        elif event == "pause":
+            self.log_callback(f"[yellow]Room timer paused by {by}.[/yellow]")
+        elif event == "resume":
+            if status == "FOCUS":
+                self.log_callback(f"[green]Room timer resumed by {by}.[/green]")
+            else:
+                self.log_callback(
+                    f"[yellow]{by} unpaused, still waiting for {', '.join(waiting_for)}.[/yellow]"
+                )
+        elif event == "shame":
+            self.log_callback(
+                f"[red]Room paused: {by} got caught (+{data.get('penalty_seconds', 30)}s penalty).[/red]"
+            )
+        elif event == "shame_waiting":
+            self.log_callback(f"[red]{by} also got caught. Waiting for them too.[/red]")
+        elif event == "shame_cleared":
+            if status == "FOCUS":
+                self.log_callback(f"[green]{by} put the phone down. Room resumed.[/green]")
+            elif waiting_for:
+                self.log_callback(
+                    f"[yellow]{by} put the phone down. Still waiting for {', '.join(waiting_for)}.[/yellow]"
+                )
+            else:
+                self.log_callback(
+                    f"[yellow]{by} put the phone down. Room is still paused by the host.[/yellow]"
+                )
+        elif event == "completed":
+            self.log_callback("[bold green]Room focus session complete![/bold green]")
+        elif event == "break_over":
+            self.log_callback("[cyan]Room break is over.[/cyan]")
 
     def set_local_nickname(self, new_nickname: str) -> str:
         clean_name = new_nickname.strip()
@@ -171,7 +240,7 @@ class StudyRoomClient:
             self.set_local_nickname(new_nickname)
             await self.send_nickname_update()
 
-    def handle_server_message(self, data: dict):
+    async def handle_server_message(self, data: dict):
         code = data.get("code")
 
         if code == "ROOM_CREATED":
@@ -182,6 +251,8 @@ class StudyRoomClient:
             self.log_callback(
                 f"[green]Room created successfully! Room Code: [bold]{self.room_code}[/bold] (Host)[/green]"
             )
+            if "timer" in data:
+                await self._apply_timer_state(data["timer"], "sync")
 
         elif code == "ROOM_NOT_FOUND":
             self.room_code = None
@@ -195,7 +266,6 @@ class StudyRoomClient:
             break_minutes = data.get("break_minutes", 5)
             penalty_seconds = data.get("penalty_seconds", 30)
             timer_running = data.get("timer_running", False)
-            remaining_seconds = data.get("remaining_seconds", focus_minutes * 60)
 
             self.sync_settings(focus_minutes, penalty_seconds, break_minutes)
             self._notify_state()
@@ -203,28 +273,21 @@ class StudyRoomClient:
                 f"[blue]Pomodoro synced: {focus_minutes}m focus | {break_minutes}m break | {penalty_seconds}s penalty[/blue]"
             )
 
-            if self.on_room_sync:
-                self.on_room_sync(timer_running, remaining_seconds)
+            # older servers only send timer_running
+            if "status" not in data:
+                data["status"] = "FOCUS" if timer_running else "IDLE"
+            await self._apply_timer_state(data, "sync")
 
-        elif code == "START_TIMER":
-            by = data.get("by", "Host")
-            focus_minutes = data.get("focus_minutes")
-            break_minutes = data.get("break_minutes")
-            if focus_minutes is not None:
-                self.timer.focus_duration = focus_minutes * 60
-            if break_minutes is not None:
-                self.timer.break_duration = break_minutes * 60
+        elif code == "TIMER_STATE":
+            event = data.get("event", "sync")
+            self.sync_settings(
+                data.get("focus_minutes", int(self.timer.focus_duration // 60)),
+                data.get("penalty_seconds", self.timer.penalty_seconds),
+                data.get("break_minutes"),
+            )
+            self._log_timer_event(data, event)
+            await self._apply_timer_state(data, event)
             self._notify_state()
-            self.log_callback(f"[green]Room timer started by {by}![/green]")
-            if self.on_remote_start:
-                self.on_remote_start()
-
-        elif code == "STOP_TIMER":
-            by = data.get("by", "Host")
-            self._notify_state()
-            self.log_callback(f"[yellow]Room timer stopped by {by}.[/yellow]")
-            if self.on_remote_stop:
-                self.on_remote_stop()
 
         elif code == "ROOM_UPDATE":
             self.members = data.get("members", [])
@@ -242,8 +305,8 @@ class StudyRoomClient:
 
         elif code == "SHAME_DETECTED":
             responsible = data.get("responsible", "Someone")
+            # the room pause itself comes from the server as a TIMER_STATE
             self.log_callback(f"[bold red]ALERT: {responsible} got caught using their phone![/bold red]")
-            self.timer.pause_for_distraction()
 
         elif code == "ERROR":
             msg = data.get("message", "Unknown server error")
