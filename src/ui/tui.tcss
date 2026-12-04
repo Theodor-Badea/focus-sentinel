@@ -50,6 +50,11 @@ Header {
     border-title-color: $success;
 }
 
+#timer-card.state-break {
+    border: round $secondary;
+    border-title-color: $secondary;
+}
+
 #timer-box {
     height: 1fr;
     content-align: center middle;
@@ -64,6 +69,10 @@ Header {
 
 #timer-card.state-completed #timer-box {
     color: $success;
+}
+
+#timer-card.state-break #timer-box {
+    color: $secondary;
 }
 
 #tasks-card {

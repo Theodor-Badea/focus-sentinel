@@ -17,6 +17,7 @@ def main() -> None:
         settings.default_focus_minutes,
         settings.default_penalty_seconds,
     )
+    client.timer.break_duration = settings.default_break_minutes * 60
 
     app = FocusSentinelTUI(client=client, db=db, settings=settings)
     app.run()
