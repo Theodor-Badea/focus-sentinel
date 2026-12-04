@@ -13,7 +13,7 @@ class StudyRoomClient:
         self.is_host = False
         self.members = []
         self.websocket = None
-        self.timer = PomodoroTimer(focus_minutes=25, penalty_seconds=30)
+        self.timer = PomodoroTimer(focus_minutes=25, penalty_seconds=30, break_minutes=5)
         self.log_callback = print
         self.state_callback = None
         self.on_remote_start = None
@@ -27,11 +27,18 @@ class StudyRoomClient:
     def log(self, message: str):
         self.log_callback(message)
 
-    # TODO - add break settings too
-    def sync_settings(self, focus_minutes: int, penalty_seconds: int):
+    def sync_settings(
+        self,
+        focus_minutes: int,
+        penalty_seconds: int,
+        break_minutes: int | None = None,
+    ):
         self.timer.focus_duration = focus_minutes * 60
-        self.timer.remaining_seconds = focus_minutes * 60
+        if self.timer.state not in ("FOCUS", "PAUSED", "BREAK"):
+            self.timer.remaining_seconds = focus_minutes * 60
         self.timer.penalty_seconds = penalty_seconds
+        if break_minutes is not None:
+            self.timer.break_duration = break_minutes * 60
 
     def sync_members(self, members: list):
         self.members = members
@@ -74,21 +81,34 @@ class StudyRoomClient:
             self.log(f"[red]Could not connect to relay server: {e}[/red]")
             self.log("[yellow]Running in offline mode.[/yellow]")
 
-    async def create_room(self, focus_minutes: int, penalty_seconds: int):
+    async def create_room(
+        self,
+        focus_minutes: int,
+        penalty_seconds: int,
+        break_minutes: int | None = None,
+    ):
         if not self.websocket:
             self.log("[red]Not connected to a server. Use /connect first.[/red]")
             return
 
-        self.sync_settings(focus_minutes, penalty_seconds)
+        effective_break = (
+            break_minutes
+            if break_minutes is not None
+            else max(1, int(self.timer.break_duration // 60))
+        )
+        self.sync_settings(focus_minutes, penalty_seconds, effective_break)
 
         payload = {
             "action": "CREATE_ROOM",
             "nickname": self.nickname,
             "focus_minutes": focus_minutes,
+            "break_minutes": effective_break,
             "penalty_seconds": penalty_seconds,
         }
         await self.websocket.send(json.dumps(payload))
-        self.log(f"[green]Requested room creation ({focus_minutes}m focus)...[/green]")
+        self.log(
+            f"[green]Requested room creation ({focus_minutes}m focus / {effective_break}m break)...[/green]"
+        )
 
     async def join_room(self, room_code: str):
         if not self.websocket:
@@ -172,14 +192,15 @@ class StudyRoomClient:
 
         elif code == "SYNC_POMODORO":
             focus_minutes = data.get("focus_minutes", 25)
+            break_minutes = data.get("break_minutes", 5)
             penalty_seconds = data.get("penalty_seconds", 30)
             timer_running = data.get("timer_running", False)
             remaining_seconds = data.get("remaining_seconds", focus_minutes * 60)
 
-            self.sync_settings(focus_minutes, penalty_seconds)
+            self.sync_settings(focus_minutes, penalty_seconds, break_minutes)
             self._notify_state()
             self.log_callback(
-                f"[blue]Pomodoro synced: {focus_minutes}m focus | {penalty_seconds}s penalty[/blue]"
+                f"[blue]Pomodoro synced: {focus_minutes}m focus | {break_minutes}m break | {penalty_seconds}s penalty[/blue]"
             )
 
             if self.on_room_sync:
@@ -188,8 +209,11 @@ class StudyRoomClient:
         elif code == "START_TIMER":
             by = data.get("by", "Host")
             focus_minutes = data.get("focus_minutes")
+            break_minutes = data.get("break_minutes")
             if focus_minutes is not None:
                 self.timer.focus_duration = focus_minutes * 60
+            if break_minutes is not None:
+                self.timer.break_duration = break_minutes * 60
             self._notify_state()
             self.log_callback(f"[green]Room timer started by {by}![/green]")
             if self.on_remote_start:
