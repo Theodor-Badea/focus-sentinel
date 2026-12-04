@@ -1,5 +1,4 @@
 import asyncio
-import json
 import os
 import sys
 import threading
@@ -64,6 +63,7 @@ class ShameMonitor:
         self._task: asyncio.Task | None = None
         self._cam: cv2.VideoCapture | None = None
         self._img_count = 0
+        self._reported_to_room = False
         self._shame_img_count = get_next_image_index(
             SHAME_GALLERY_PATH, "shame_on_you_"
         )
@@ -71,6 +71,9 @@ class ShameMonitor:
     def _log(self, message: str) -> None:
         if self.log_callback:
             self.log_callback(message)
+
+    def _in_room(self) -> bool:
+        return bool(self.client.websocket and self.client.room_code)
 
     def _open_camera(self) -> cv2.VideoCapture | None:
         with _suppress_c_stderr():
@@ -107,6 +110,7 @@ class ShameMonitor:
 
     def start(self, session_id: int | None) -> None:
         self.session_id = session_id
+        self._reported_to_room = False
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._run_loop())
 
@@ -161,15 +165,16 @@ class ShameMonitor:
                     self.client.timer.pause_for_distraction(wall_path, screen_path)
                     self._log("[bold red]Phone detected! Timer paused & saved to Wall of Shame.[/bold red]")
 
-                    if self.client.websocket and self.client.room_code:
-                        payload = {
-                            "action": "SHAME_DETECTED",
-                            "room_code": self.client.room_code,
-                            "nickname": self.client.nickname,
-                        }
-                        await self.client.websocket.send(json.dumps(payload))
+                    if self._in_room() and not self._reported_to_room:
+                        await self.client.send_shame_detected()
+                        self._reported_to_room = True
 
                     self._shame_img_count += 1
+                elif self._in_room():
+                    # The room resumes only when the server says so.
+                    if self._reported_to_room:
+                        await self.client.send_shame_cleared()
+                        self._reported_to_room = False
                 else:
                     self.client.timer.resume()
 
