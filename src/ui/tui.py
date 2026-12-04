@@ -70,11 +70,10 @@ class FocusSentinelTUI(App):
         self.analytics = FocusAnalytics(db)
         self.command_handler = CommandHandler(self)
         self.current_session_id = None
+        self._last_boundary_at = 0.0
         self.client.log_callback = self.log_event
         self.client.state_callback = self.refresh_room_panel
-        self.client.on_remote_start = self._handle_remote_start
-        self.client.on_remote_stop = self._handle_remote_stop
-        self.client.on_room_sync = self._handle_room_sync
+        self.client.on_timer_state = self._apply_room_timer
         self.client.timer.log_callback = self.log_event
         self.monitor = ShameMonitor(client, db, log_callback=self.log_event)
 
@@ -125,7 +124,7 @@ class FocusSentinelTUI(App):
             f"Finished sessions: [bold]{self.settings.completed_sessions}[/bold] · "
             "Type [bold]/help[/bold] or [bold]/settings[/bold] (press [bold]o[/bold]) for defaults."
         )
-        self.set_interval(1.0, self.update_timer_ui)
+        self.set_interval(0.25, self.update_timer_ui)
 
     def update_subtitle(self) -> None:
         mode = "Light" if self.theme == "sentinel-light" else "Dark"
@@ -201,6 +200,7 @@ class FocusSentinelTUI(App):
         timer_box.update(Text(f"{time_str}\n[{state}]"))
 
         if state == "COMPLETED" and self.current_session_id is not None:
+            self._last_boundary_at = time.monotonic()
             self.db.complete_session(self.current_session_id)
             total_finished = self.settings.increment_completed_sessions()
             self.log_event(
@@ -219,9 +219,9 @@ class FocusSentinelTUI(App):
 
         self.update_subtitle()
 
-    def _start_local_session(self, remaining_seconds: int | None = None) -> None:
+    def _start_local_session(self, remaining_seconds: float | None = None) -> None:
         if remaining_seconds is not None:
-            planned_mins = max(1, (remaining_seconds + 59) // 60)
+            planned_mins = max(1, int((remaining_seconds + 59) // 60))
         else:
             planned_mins = max(1, int(self.client.timer.focus_duration // 60))
 
@@ -242,6 +242,7 @@ class FocusSentinelTUI(App):
         self.call_after_refresh(self.monitor.start, self.current_session_id)
 
     async def _stop_local_session(self) -> None:
+        self._last_boundary_at = time.monotonic()
         await self.monitor.stop()
         if self.current_session_id is not None:
             if self.client.timer.state != "COMPLETED":
@@ -250,19 +251,89 @@ class FocusSentinelTUI(App):
         self.client.timer.stop()
         self.update_timer_ui()
 
-    def _handle_remote_start(self) -> None:
-        if self.client.timer.state != "FOCUS":
-            self._start_local_session()
+    async def _begin_local_break(
+        self,
+        break_minutes: int | None = None,
+        remaining_seconds: float | None = None,
+    ) -> None:
+        await self.monitor.stop()
+        if self.current_session_id is not None:
+            if self.client.timer.state != "COMPLETED":
+                self.db.stop_session(self.current_session_id)
+            self.current_session_id = None
+        if break_minutes is not None:
+            self.client.timer.break_duration = break_minutes * 60
+        elif not self.client.room_code:
+            self.client.timer.break_duration = self.settings.default_break_minutes * 60
+        self.client.timer.start_break(remaining_seconds=remaining_seconds)
+        self.update_timer_ui()
 
-    def _handle_remote_stop(self) -> None:
-        asyncio.create_task(self._stop_local_session())
+    def _sync_timer_remaining(self, remaining_seconds: float) -> None:
+        if hasattr(self.client.timer, "sync_remaining"):
+            self.client.timer.sync_remaining(remaining_seconds)
+        elif self.client.timer.state not in ("IDLE", "COMPLETED"):
+            self.client.timer.update_time()
+            self.client.timer.remaining_seconds = max(0.0, remaining_seconds)
+            self.client.timer.last_check_time = time.time()
 
-    def _handle_room_sync(self, timer_running: bool, remaining_seconds: int) -> None:
-        if timer_running and remaining_seconds > 0 and self.client.timer.state != "FOCUS":
+    async def _apply_room_timer(
+        self,
+        status: str,
+        remaining_seconds: float,
+        manual_paused: bool = False,
+        event: str = "sync",
+    ) -> None:
+        if (
+            event == "sync"
+            and (time.monotonic() - self._last_boundary_at) < 2.0
+            and self.client.timer.state in ("IDLE", "COMPLETED")
+            and status in ("FOCUS", "BREAK")
+        ):
+            return
+
+        if status == "FOCUS":
+            if self.client.timer.state == "PAUSED":
+                self.client.timer.resume(manual=True)
+                self._sync_timer_remaining(remaining_seconds)
+            elif self.client.timer.state != "FOCUS":
+                self._start_local_session(remaining_seconds=remaining_seconds)
+            else:
+                self._sync_timer_remaining(remaining_seconds)
+        elif status == "PAUSED":
+            if self.client.timer.state in ("IDLE", "COMPLETED", "BREAK"):
+                self._start_local_session(remaining_seconds=remaining_seconds)
+            try:
+                self.client.timer.pause(manual=manual_paused)
+            except TypeError:
+                self.client.timer.pause()
+                self.client.timer.manual_paused = manual_paused
+            self._sync_timer_remaining(remaining_seconds)
+        elif status == "BREAK":
+            if self.client.timer.state == "BREAK":
+                self._sync_timer_remaining(remaining_seconds)
+            else:
+                await self._begin_local_break(remaining_seconds=remaining_seconds)
+        elif status == "COMPLETED":
+            self._last_boundary_at = time.monotonic()
+            if hasattr(self.client.timer, "complete"):
+                self.client.timer.complete()
+            else:
+                self.client.timer.remaining_seconds = 0
+                self.client.timer.state = "COMPLETED"
+        elif status == "IDLE" and (
+            self.client.timer.state != "IDLE" or self.current_session_id is not None
+        ):
+            await self._stop_local_session()
+
+        self.update_timer_ui()
+
+    def _is_room_guest(self, what: str) -> bool:
+        if self.client.room_code and not getattr(self.client, "is_host", False):
             self.log_event(
-                f"[cyan]Room session already active — syncing to {remaining_seconds // 60:02d}:{remaining_seconds % 60:02d}.[/cyan]"
+                f"[yellow]Only the room host can {what} the shared room timer.[/yellow]"
             )
-            self._start_local_session(remaining_seconds=remaining_seconds)
+            return True
+        return False
 
     def action_toggle_theme(self) -> None:
         new_theme = (
@@ -283,16 +354,17 @@ class FocusSentinelTUI(App):
             asyncio.create_task(self.client.send_nickname_update())
         self.theme = self.settings.theme
 
-        self.client.timer.break_duration = self.settings.default_break_minutes * 60
-        if self.client.timer.state in ("IDLE", "COMPLETED") and not self.client.room_code:
-            self.client.sync_settings(
-                self.settings.default_focus_minutes,
-                self.settings.default_penalty_seconds,
-            )
-            if self.client.timer.state == "COMPLETED":
-                self.client.timer.state = "IDLE"
-        else:
-            self.client.timer.penalty_seconds = self.settings.default_penalty_seconds
+        if not self.client.room_code:
+            self.client.timer.break_duration = self.settings.default_break_minutes * 60
+            if self.client.timer.state in ("IDLE", "COMPLETED"):
+                self.client.sync_settings(
+                    self.settings.default_focus_minutes,
+                    self.settings.default_penalty_seconds,
+                )
+                if self.client.timer.state == "COMPLETED":
+                    self.client.timer.state = "IDLE"
+            else:
+                self.client.timer.penalty_seconds = self.settings.default_penalty_seconds
 
         self.refresh_room_panel()
         self.update_timer_ui()
@@ -328,21 +400,40 @@ class FocusSentinelTUI(App):
     def action_start_timer(self) -> None:
         if self.screen is not self._main_screen():
             return
-        if self.client.room_code and not getattr(self.client, "is_host", False):
-            self.log_event(
-                "[yellow]Only the room host can start the shared room timer.[/yellow]"
-            )
+        if self._is_room_guest("start"):
+            return
+
+        if self.client.room_code:
+            if self.client.timer.state == "PAUSED":
+                if hasattr(self.client, "send_resume_timer"):
+                    asyncio.create_task(self.client.send_resume_timer())
+            elif self.client.timer.state != "FOCUS":
+                asyncio.create_task(self.client.send_start_timer())
             return
 
         if self.client.timer.state == "PAUSED":
             self.client.timer.resume(manual=True)
         elif self.client.timer.state != "FOCUS":
             self._start_local_session()
-            if self.client.room_code and getattr(self.client, "is_host", False):
-                asyncio.create_task(self.client.send_start_timer())
         self.update_timer_ui()
 
     def action_pause_timer(self) -> None:
+        if self.screen is not self._main_screen():
+            return
+        if self._is_room_guest("pause"):
+            return
+
+        if self.client.room_code:
+            if self.client.timer.state == "FOCUS" and hasattr(
+                self.client, "send_pause_timer"
+            ):
+                asyncio.create_task(self.client.send_pause_timer())
+            elif self.client.timer.state == "PAUSED" and hasattr(
+                self.client, "send_resume_timer"
+            ):
+                asyncio.create_task(self.client.send_resume_timer())
+            return
+
         if self.client.timer.state == "FOCUS":
             self.client.timer.pause()
         elif self.client.timer.state == "PAUSED":
@@ -350,28 +441,33 @@ class FocusSentinelTUI(App):
         self.update_timer_ui()
 
     async def action_start_break(self, break_minutes: int | None = None) -> None:
-        await self.monitor.stop()
-        if self.current_session_id is not None:
-            if self.client.timer.state != "COMPLETED":
-                self.db.stop_session(self.current_session_id)
-            self.current_session_id = None
-        if break_minutes is not None:
-            self.client.timer.break_duration = break_minutes * 60
-        else:
-            self.client.timer.break_duration = self.settings.default_break_minutes * 60
-        self.client.timer.start_break()
-        self.update_timer_ui()
+        if self.screen is not self._main_screen():
+            return
+        if self._is_room_guest("start a break on"):
+            return
+
+        if self.client.room_code:
+            if break_minutes is not None:
+                self.log_event(
+                    "[yellow]Using the room's break length instead of custom duration.[/yellow]"
+                )
+            if hasattr(self.client, "send_start_break"):
+                await self.client.send_start_break()
+            return
+
+        await self._begin_local_break(break_minutes=break_minutes)
 
     async def action_stop_timer(self) -> None:
-        if self.client.room_code and not getattr(self.client, "is_host", False):
-            self.log_event(
-                "[yellow]Only the room host can stop the shared room timer.[/yellow]"
-            )
+        if self.screen is not self._main_screen():
+            return
+        if self._is_room_guest("stop"):
+            return
+
+        if self.client.room_code:
+            await self.client.send_stop_timer()
             return
 
         await self._stop_local_session()
-        if self.client.room_code and getattr(self.client, "is_host", False):
-            await self.client.send_stop_timer()
 
     def find_task_by_name(self, query: str) -> TaskListItem | None:
         needle = query.strip().lower()

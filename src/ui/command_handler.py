@@ -89,15 +89,13 @@ class CommandHandler:
 
     def _handle_pause(self) -> None:
         if self.app.client.timer.state == "FOCUS":
-            self.app.client.timer.pause()
-            self.app.update_timer_ui()
+            self.app.action_pause_timer()
         else:
             self.app.log_event("[yellow]Timer is not running in FOCUS mode.[/yellow]")
 
     def _handle_resume(self) -> None:
         if self.app.client.timer.state == "PAUSED":
-            self.app.client.timer.resume(manual=True)
-            self.app.update_timer_ui()
+            self.app.action_start_timer()
         else:
             self.app.log_event("[yellow]Timer is not paused.[/yellow]")
 
@@ -114,7 +112,11 @@ class CommandHandler:
         await self.app.action_start_break(break_minutes=break_mins)
 
     async def _handle_stop(self) -> None:
-        if self.app.client.timer.state != "IDLE" or self.app.current_session_id is not None:
+        if (
+            self.app.client.room_code
+            or self.app.client.timer.state != "IDLE"
+            or self.app.current_session_id is not None
+        ):
             await self.app.action_stop_timer()
         else:
             self.app.client.timer.stop()
