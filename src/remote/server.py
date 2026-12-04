@@ -58,6 +58,7 @@ class RelayServer:
                 elif action == "CREATE_ROOM":
                     nickname = data.get("nickname", "Host")
                     focus_mins = data.get("focus_minutes", 25)
+                    break_mins = data.get("break_minutes", 5)
                     penalty_secs = data.get("penalty_seconds", 30)
 
                     current_room = self.generate_room_code()
@@ -66,6 +67,7 @@ class RelayServer:
                         "host_ws": websocket,
                         "settings": {
                             "focus_minutes": focus_mins,
+                            "break_minutes": break_mins,
                             "penalty_seconds": penalty_secs,
                         },
                         "timer": {
@@ -82,7 +84,10 @@ class RelayServer:
                         "members": [nickname],
                     }
                     await websocket.send(json.dumps(response))
-                    print(f"Room {current_room} created by {nickname}")
+                    print(
+                        f"Room {current_room} created by {nickname} "
+                        f"({focus_mins}m focus, {break_mins}m break, {penalty_secs}s penalty)"
+                    )
 
                 elif action == "JOIN_ROOM":
                     nickname = data.get("nickname", "Peer")
@@ -103,6 +108,7 @@ class RelayServer:
                     settings_payload = {
                         "code": "SYNC_POMODORO",
                         "focus_minutes": room["settings"]["focus_minutes"],
+                        "break_minutes": room["settings"].get("break_minutes", 5),
                         "penalty_seconds": room["settings"]["penalty_seconds"],
                         "timer_running": is_running,
                         "remaining_seconds": remaining_seconds,
@@ -142,6 +148,7 @@ class RelayServer:
                             "code": "START_TIMER",
                             "by": nickname,
                             "focus_minutes": room["settings"]["focus_minutes"],
+                            "break_minutes": room["settings"].get("break_minutes", 5),
                             "remaining_seconds": room["settings"]["focus_minutes"] * 60,
                         }
                         await self.broadcast(current_room, start_payload, exclude_ws=websocket)
