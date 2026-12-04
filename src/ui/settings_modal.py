@@ -17,32 +17,32 @@ class SettingsModal(ModalScreen[dict | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="settings-dialog") as dialog:
-            dialog.border_title = "Default Settings"
+            dialog.border_title = "Settings"
             dialog.border_subtitle = "Enter to save · Esc to close"
             with VerticalScroll(id="settings-fields"):
                 yield Static(
                     f"Finished study sessions: [bold]{self.settings.completed_sessions}[/bold]",
                     id="settings-stats",
                 )
-                yield Label("Default Nickname:", classes="settings-label")
+                yield Label("Nickname:", classes="settings-label")
                 yield Input(
                     value=self.settings.nickname,
                     placeholder="Your nickname",
                     id="settings-nickname",
                 )
-                yield Label("Default Session Length (minutes):", classes="settings-label")
+                yield Label("Session Length (minutes):", classes="settings-label")
                 yield Input(
                     value=str(self.settings.default_focus_minutes),
                     placeholder="25",
                     id="settings-focus-mins",
                 )
-                yield Label("Default Break Length (minutes):", classes="settings-label")
+                yield Label("Break Length (minutes):", classes="settings-label")
                 yield Input(
                     value=str(self.settings.default_break_minutes),
                     placeholder="5",
                     id="settings-break-mins",
                 )
-                yield Label("Default Penalty (seconds):", classes="settings-label")
+                yield Label("Penalty (seconds):", classes="settings-label")
                 yield Input(
                     value=str(self.settings.default_penalty_seconds),
                     placeholder="30",
