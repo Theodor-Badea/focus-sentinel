@@ -15,9 +15,14 @@ class StudyRoomClient:
         self.websocket = None
         self.timer = PomodoroTimer(focus_minutes=25, penalty_seconds=30)
         self.log_callback = print
+        self.state_callback = None
         self.on_remote_start = None
         self.on_remote_stop = None
         self.on_room_sync = None
+
+    def _notify_state(self):
+        if self.state_callback:
+            self.state_callback()
 
     def log(self, message: str):
         self.log_callback(message)
@@ -38,16 +43,34 @@ class StudyRoomClient:
                 data = json.loads(raw_message)
                 self.handle_server_message(data)
         except websockets.exceptions.ConnectionClosed:
+            self.websocket = None
+            self.room_code = None
             self.is_host = False
+            self.members = []
+            self._notify_state()
             self.log("[yellow]Disconnected from the relay server.[/yellow]")
+
+    async def disconnect(self):
+        if self.websocket:
+            await self.websocket.close()
+        self.websocket = None
+        self.room_code = None
+        self.is_host = False
+        self.members = []
+        self._notify_state()
 
     async def connect(self, uri: str, action_payload: dict):
         try:
+            if self.websocket:
+                await self.disconnect()
             self.websocket = await websockets.connect(uri)
             await self.websocket.send(json.dumps(action_payload))
             asyncio.create_task(self.listen_loop())
+            self._notify_state()
             self.log(f"[green]Connected to relay server at {uri}[/green]")
-        except Exception as e:
+        except (websockets.exceptions.WebSocketException, OSError, ValueError) as e:
+            self.websocket = None
+            self._notify_state()
             self.log(f"[red]Could not connect to relay server: {e}[/red]")
             self.log("[yellow]Running in offline mode.[/yellow]")
 
@@ -73,7 +96,7 @@ class StudyRoomClient:
             return
 
         self.is_host = False
-        self.room_code = room_code.upper()
+        self.room_code = room_code.strip().upper()
         payload = {
             "action": "JOIN_ROOM",
             "nickname": self.nickname,
@@ -102,12 +125,40 @@ class StudyRoomClient:
         }
         await self.websocket.send(json.dumps(payload))
 
+    def set_local_nickname(self, new_nickname: str) -> str:
+        clean_name = new_nickname.strip()
+        if not clean_name:
+            return self.nickname
+        old_name = self.nickname
+        self.nickname = clean_name
+        if old_name in self.members:
+            self.members = [
+                clean_name if m == old_name else m for m in self.members
+            ]
+        self._notify_state()
+        return clean_name
+
+    async def send_nickname_update(self):
+        if self.websocket:
+            payload = {
+                "action": "CHANGE_NAME",
+                "nickname": self.nickname,
+            }
+            await self.websocket.send(json.dumps(payload))
+
+    async def change_nickname(self, new_nickname: str):
+        if new_nickname.strip():
+            self.set_local_nickname(new_nickname)
+            await self.send_nickname_update()
+
     def handle_server_message(self, data: dict):
         code = data.get("code")
 
         if code == "ROOM_CREATED":
             self.room_code = data.get("room_code")
             self.is_host = data.get("is_host", True)
+            self.members = data.get("members", [self.nickname])
+            self._notify_state()
             self.log_callback(
                 f"[green]Room created successfully! Room Code: [bold]{self.room_code}[/bold] (Host)[/green]"
             )
@@ -115,7 +166,9 @@ class StudyRoomClient:
         elif code == "ROOM_NOT_FOUND":
             self.room_code = None
             self.is_host = False
-            self.log_callback("[red]Room not found. Check the room code and try again.[/red]")
+            self.members = []
+            self._notify_state()
+            self.log_callback("[red]Room not found. Check the 4-character code and try again.[/red]")
 
         elif code == "SYNC_POMODORO":
             focus_minutes = data.get("focus_minutes", 25)
@@ -124,6 +177,7 @@ class StudyRoomClient:
             remaining_seconds = data.get("remaining_seconds", focus_minutes * 60)
 
             self.sync_settings(focus_minutes, penalty_seconds)
+            self._notify_state()
             self.log_callback(
                 f"[blue]Pomodoro synced: {focus_minutes}m focus | {penalty_seconds}s penalty[/blue]"
             )
@@ -136,25 +190,31 @@ class StudyRoomClient:
             focus_minutes = data.get("focus_minutes")
             if focus_minutes is not None:
                 self.timer.focus_duration = focus_minutes * 60
+            self._notify_state()
             self.log_callback(f"[green]Room timer started by {by}![/green]")
             if self.on_remote_start:
                 self.on_remote_start()
 
         elif code == "STOP_TIMER":
             by = data.get("by", "Host")
+            self._notify_state()
             self.log_callback(f"[yellow]Room timer stopped by {by}.[/yellow]")
             if self.on_remote_stop:
                 self.on_remote_stop()
 
         elif code == "ROOM_UPDATE":
             self.members = data.get("members", [])
+            self._notify_state()
             self.log_callback(f"[cyan]Room members updated: {', '.join(self.members)}[/cyan]")
 
         elif code == "SOMEONE_LEFT":
-            left_nick = data.get("nickname", "Someone")
-            if left_nick in self.members:
-                self.members.remove(left_nick)
-            self.log_callback(f"[yellow]{left_nick} left the room.[/yellow]")
+            leaving = data.get("nickname", "Someone")
+            if "members" in data:
+                self.members = data["members"]
+            elif leaving in self.members:
+                self.members = [m for m in self.members if m != leaving]
+            self._notify_state()
+            self.log_callback(f"[yellow]{leaving} left the room.[/yellow]")
 
         elif code == "SHAME_DETECTED":
             responsible = data.get("responsible", "Someone")

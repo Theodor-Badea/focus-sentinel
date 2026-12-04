@@ -12,11 +12,9 @@ class RelayServer:
     def __init__(self, host: str = "0.0.0.0", port: int = 8765):
         self.host = host
         self.port = port
-        # In-memory database of active rooms
         self.rooms = {}
 
     def generate_room_code(self) -> str:
-        """Generates a unique 4-character room code."""
         return secrets.token_hex(2).upper()
 
     def _get_remaining_seconds(self, room: dict) -> int:
@@ -36,7 +34,6 @@ class RelayServer:
         return remaining
 
     async def broadcast(self, room_code: str, message: dict, exclude_ws=None):
-        """Broadcasts a JSON payload to all clients in a room except optionally the sender."""
         if room_code not in self.rooms:
             return
 
@@ -46,7 +43,6 @@ class RelayServer:
                 await ws.send(payload)
 
     async def handle_client(self, websocket):
-        """Main event loop for an individual connected client."""
         current_room = None
         nickname = "Anonymous"
 
@@ -55,22 +51,17 @@ class RelayServer:
                 data = json.loads(raw_message)
                 action = data.get("action")
 
-                # CONNECT to server
                 if action == "CONNECT":
-                    uri = data.get("uri", "")
                     nickname = data.get("nickname", "Anonymous")
                     print(f"Client {nickname} connected")
 
-                # CREATE ROOM
                 elif action == "CREATE_ROOM":
                     nickname = data.get("nickname", "Host")
                     focus_mins = data.get("focus_minutes", 25)
                     penalty_secs = data.get("penalty_seconds", 30)
-                    # TODO - get the break settings
 
                     current_room = self.generate_room_code()
 
-                    # Initialize room state structure
                     self.rooms[current_room] = {
                         "host_ws": websocket,
                         "settings": {
@@ -83,17 +74,16 @@ class RelayServer:
                         },
                         "clients": {websocket: nickname},
                     }
-                    # TODO - add break details to room settings
 
                     response = {
                         "code": "ROOM_CREATED",
                         "room_code": current_room,
                         "is_host": True,
+                        "members": [nickname],
                     }
                     await websocket.send(json.dumps(response))
                     print(f"Room {current_room} created by {nickname}")
 
-                # JOIN ROOM
                 elif action == "JOIN_ROOM":
                     nickname = data.get("nickname", "Peer")
                     current_room = data.get("room_code")
@@ -105,13 +95,11 @@ class RelayServer:
                         continue
 
                     room = self.rooms[current_room]
-                    # Add client to room structure
                     room["clients"][websocket] = nickname
 
                     remaining_seconds = self._get_remaining_seconds(room)
                     is_running = room["timer"]["status"] == "RUNNING"
 
-                    # Send current room settings & active timer state to the joining client
                     settings_payload = {
                         "code": "SYNC_POMODORO",
                         "focus_minutes": room["settings"]["focus_minutes"],
@@ -120,22 +108,19 @@ class RelayServer:
                         "remaining_seconds": remaining_seconds,
                     }
                     await websocket.send(json.dumps(settings_payload))
-                    # TODO - send the break details
 
                     room_members = list(room["clients"].values())
 
-                    # Send an updated list of users
                     room_update_payload = {
                         "code": "ROOM_UPDATE",
                         "members": room_members,
                     }
-                    await self.broadcast(current_room, room_update_payload, exclude_ws=websocket)
+                    await self.broadcast(current_room, room_update_payload)
                     print(f"{nickname} joined room {current_room}")
                     print(f"Updated list of room members: {room_members}")
 
                     # TODO - add a room password
 
-                # START TIMER (Host only)
                 elif action == "START_TIMER":
                     if current_room and current_room in self.rooms:
                         room = self.rooms[current_room]
@@ -162,7 +147,6 @@ class RelayServer:
                         await self.broadcast(current_room, start_payload, exclude_ws=websocket)
                         print(f"Timer started in room {current_room} by host {nickname}")
 
-                # STOP TIMER (Host only)
                 elif action == "STOP_TIMER":
                     if current_room and current_room in self.rooms:
                         room = self.rooms[current_room]
@@ -187,7 +171,6 @@ class RelayServer:
                         await self.broadcast(current_room, stop_payload, exclude_ws=websocket)
                         print(f"Timer stopped in room {current_room} by host {nickname}")
 
-                # SHAME DETECTED
                 elif action == "SHAME_DETECTED":
                     if current_room and current_room in self.rooms:
                         shame_payload = {
@@ -197,32 +180,47 @@ class RelayServer:
                         await self.broadcast(current_room, shame_payload)
                         print(f"Shame broadcasted for {nickname} in room {current_room}")
 
+                elif action == "CHANGE_NAME":
+                    new_name = str(data.get("nickname", "")).strip()
+                    if new_name:
+                        nickname = new_name
+                        if (
+                            current_room
+                            and current_room in self.rooms
+                            and websocket in self.rooms[current_room]["clients"]
+                        ):
+                            self.rooms[current_room]["clients"][websocket] = nickname
+                            room_members = list(
+                                self.rooms[current_room]["clients"].values()
+                            )
+                            await self.broadcast(
+                                current_room,
+                                {"code": "ROOM_UPDATE", "members": room_members},
+                            )
+
         except websockets.exceptions.ConnectionClosed:
             pass
         finally:
-            # Cleanup when a user drops connection
             if current_room and current_room in self.rooms:
                 room = self.rooms[current_room]
                 if websocket in room["clients"]:
-                    # Grab their nickname before deleting them
                     leaving_nickname = room["clients"][websocket]
                     del room["clients"][websocket]
 
-                    # Notify remaining members
+                    remaining_members = list(room["clients"].values())
                     left_payload = {
                         "code": "SOMEONE_LEFT",
                         "nickname": leaving_nickname,
+                        "members": remaining_members,
                     }
                     await self.broadcast(current_room, left_payload)
                     print(f"{leaving_nickname} left room {current_room}")
 
-                # Delete room entirely if it has no clients left
                 if not room["clients"]:
                     del self.rooms[current_room]
                     print(f"Room {current_room} closed (empty).")
 
     async def start_cloudflare_tunnel(self):
-        """Creates the cloudflare tunnel and extracts the URL"""
         try:
             process = await asyncio.create_subprocess_exec(
                 "cloudflared",
@@ -246,11 +244,11 @@ class RelayServer:
                     break
         except FileNotFoundError:
             print("cloudflared not found")
-        except Exception as e:  # noqa: BLE001
+        except (OSError, UnicodeDecodeError) as e:
             print(f"Got exception {e} from the tunnel")
 
     async def start(self):
-        server = await websockets.serve(self.handle_client, self.host, self.port)  # noqa: F841
+        await websockets.serve(self.handle_client, self.host, self.port)
         print(f"Relay server active on ws://{self.host}:{self.port}")
 
         asyncio.create_task(self.start_cloudflare_tunnel())

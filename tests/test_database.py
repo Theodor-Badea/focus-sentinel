@@ -53,6 +53,30 @@ def run_tests():
     else:
         print("ERROR: Distraction data is wrong.")
 
+    # Verify get_distractions returns the linked record with resolved paths
+    distractions = db.get_distractions(session_id=session_id)
+    assert len(distractions) == 1
+    assert distractions[0]["nickname"] == "Popescu"
+    assert distractions[0]["camera_image_path"].endswith("cam.png")
+    assert distractions[0]["desktop_screenshot_path"].endswith("screen.png")
+    print("OK: get_distractions returned expected record.")
+
+    # Verify delete_distraction removes the record
+    deleted = db.delete_distraction(distractions[0]["id"])
+    assert deleted is not None
+    assert db.get_distractions(session_id=session_id) == []
+    print("OK: delete_distraction removed record.")
+
+    # Stop the session early and check if status becomes STOPPED
+    db.stop_session(session_id)
+    cursor.execute("SELECT status FROM sessions WHERE id = 1")
+    status_data = cursor.fetchone()
+
+    if status_data == ("STOPPED",):
+        print("OK: Session status updated to STOPPED.")
+    else:
+        print("ERROR: Session status is wrong.")
+
     conn.close()
 
     # Delete the test database

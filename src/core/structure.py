@@ -19,6 +19,28 @@ def initialize_directories():
     print("Project directories verified and ready.")
 
 
+def resolve_shame_path(stored_path: str | Path | None) -> Path | None:
+    if not stored_path:
+        return None
+
+    raw = str(stored_path).strip()
+    if not raw:
+        return None
+
+    candidate = Path(raw)
+    if candidate.exists():
+        return candidate
+
+    filename = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    gallery_candidate = SHAME_GALLERY_PATH / filename
+    if gallery_candidate.exists():
+        return gallery_candidate
+
+    if candidate.is_absolute():
+        return candidate
+    return SHAME_GALLERY_PATH / candidate
+
+
 def get_next_image_index(directory, prefix):
     if not directory.exists():
         return 0
@@ -28,7 +50,10 @@ def get_next_image_index(directory, prefix):
     for file_path in directory.glob(f"{prefix}*.png"):
         stem = file_path.stem  # remove extension
         num_str = stem.replace(prefix, "")
-        index = int(num_str)
+        try:
+            index = int(num_str)
+        except ValueError:
+            continue
 
         max_index = max(max_index, index)
 
