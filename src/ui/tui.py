@@ -304,20 +304,30 @@ class FocusSentinelTUI(App):
         )
 
     def action_open_settings(self) -> None:
+        if self.screen is not self._main_screen():
+            return
         self.push_screen(SettingsModal(self.settings), self._apply_settings_result)
 
     def action_open_shame_wall(self) -> None:
+        if self.screen is not self._main_screen():
+            return
         self.push_screen(WallOfShameModal(self.db))
 
     def action_focus_input(self) -> None:
-        self.query_one("#command-input", Input).focus()
+        if self.screen is not self._main_screen():
+            return
+        self._main_screen().query_one("#command-input", Input).focus()
 
     def on_key(self, event) -> None:
+        if self.screen is not self._main_screen():
+            return
         if event.key == "escape" and isinstance(self.focused, Input):
-            self.query_one("#task-list", ListView).focus()
+            self._main_screen().query_one("#task-list", ListView).focus()
             event.stop()
 
     def action_start_timer(self) -> None:
+        if self.screen is not self._main_screen():
+            return
         if self.client.room_code and not getattr(self.client, "is_host", False):
             self.log_event(
                 "[yellow]Only the room host can start the shared room timer.[/yellow]"
@@ -406,10 +416,14 @@ class FocusSentinelTUI(App):
         self.log_event(f"[green]Marked task as {status}:[/] {item.task_text}")
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
+        if self.screen is not self._main_screen():
+            return
         if isinstance(event.item, TaskListItem):
             self.toggle_task_item(event.item)
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id != "command-input" or self.screen is not self._main_screen():
+            return
         event.input.clear()
         await self.command_handler.execute(event.value)
 
