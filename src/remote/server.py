@@ -38,9 +38,14 @@ class RelayServer:
             return
 
         payload = json.dumps(message)
-        for ws in list(self.rooms[room_code]["clients"]):
-            if ws != exclude_ws:
-                await ws.send(payload)
+        targets = [
+            ws for ws in list(self.rooms[room_code]["clients"]) if ws != exclude_ws
+        ]
+        if targets:
+            await asyncio.gather(
+                *(asyncio.wait_for(ws.send(payload), timeout=2.0) for ws in targets),
+                return_exceptions=True,
+            )
 
     async def handle_client(self, websocket):
         current_room = None

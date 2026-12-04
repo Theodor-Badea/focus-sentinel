@@ -82,7 +82,7 @@ class CommandHandler:
         self.app.log_event("  [green]/theme \\[light|dark][/]  - Switch or toggle Light/Dark mode")
         self.app.log_event("  [green]/connect \\[uri][/]       - Connect to relay server (default ws://localhost:8765)")
         self.app.log_event("  [green]/disconnect[/]          - Disconnect from relay server")
-        self.app.log_event("  [green]/create <mins> <sec>[/] - Create a multiplayer study room")
+        self.app.log_event("  [green]/create \\[m] \\[s] \\[b][/]   - Create a multiplayer study room")
         self.app.log_event("  [green]/join <code>[/]         - Join an existing 4-character room")
         self.app.log_event("  [green]/help[/]                - Show this help menu")
         self.app.log_event("  [green]/quit[/]                - Exit application")
@@ -264,11 +264,12 @@ class CommandHandler:
         try:
             focus_m = int(durations[0]) if durations else self.app.settings.default_focus_minutes
             penalty_s = int(durations[1]) if len(durations) > 1 else self.app.settings.default_penalty_seconds
+            break_m = int(durations[2]) if len(durations) > 2 else self.app.settings.default_break_minutes
         except ValueError:
-            self.app.log_event("[red]Usage: /create \\[focus_minutes] \\[penalty_seconds][/red]")
+            self.app.log_event("[red]Usage: /create \\[focus_minutes] \\[penalty_seconds] \\[break_minutes][/red]")
             return
 
-        await self.app.client.create_room(focus_m, penalty_s)
+        await self.app.client.create_room(focus_m, penalty_s, break_minutes=break_m)
         self.app.update_timer_ui()
         self.app.refresh_room_panel()
 
